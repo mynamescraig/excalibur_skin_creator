@@ -209,23 +209,23 @@ async function composeSelection(sel) {
         const pal2 = perEye ? pal2Of(item) : item.pal;
         const shade2 = perEye ? (item.shade2 ?? item.shade ?? 0) : (item.shade || 0);
         const fixed2 = sclera && perEye ? scleraFixed(sclera2Of(item), item.scleraShade2 ?? item.scleraShade ?? 0) : fixed;
-        jobs.push(Promise.all([cat, halves.then((h) => shift(h[0], dyR)), paletteColors(item.pal), item.shade || 0, fixed]));
-        jobs.push(Promise.all([cat, halves.then((h) => shift(h[1], dyL)), paletteColors(pal2), shade2, fixed2]));
+        jobs.push(Promise.all([cat, halves.then((h) => shift(h[0], dyR)), paletteColors(item.pal), item.shade || 0, fixed, item]));
+        jobs.push(Promise.all([cat, halves.then((h) => shift(h[1], dyL)), paletteColors(pal2), shade2, fixed2, item]));
       } else {
         if (cat.limbSides && item.ownTone && item.sideTones) {
           // right and left limbs in their own tones
           const halves = raw.then((px) => (px ? C.splitLimbs(px, cat.limbSides) : [null, null]));
-          jobs.push(Promise.all([cat, halves.then((h) => h[0]), paletteColors(item.pal), item.shade || 0, fixed]));
-          jobs.push(Promise.all([cat, halves.then((h) => h[1]), paletteColors(item.palL === undefined ? item.pal : item.palL), item.shade || 0, fixed]));
+          jobs.push(Promise.all([cat, halves.then((h) => h[0]), paletteColors(item.pal), item.shade || 0, fixed, item]));
+          jobs.push(Promise.all([cat, halves.then((h) => h[1]), paletteColors(item.palL === undefined ? item.pal : item.palL), item.shade || 0, fixed, item]));
         } else {
-          jobs.push(Promise.all([cat, raw.then((px) => shift(px, dyR)), paletteColors(item.pal), item.shade || 0, fixed]));
+          jobs.push(Promise.all([cat, raw.then((px) => shift(px, dyR)), paletteColors(item.pal), item.shade || 0, fixed, item]));
         }
       }
     }
   }
   const byCat = new Map();   // catKey -> layers drawn at that category's place
   const under = new Map();   // catKey -> shadow layers drawn just beneath that category
-  for (const [cat, pixels, palette, shade, fixed] of await Promise.all(jobs)) {
+  for (const [cat, pixels, palette, shade, fixed, item] of await Promise.all(jobs)) {
     if (!pixels) continue;
     let main = pixels;
     // "shadowUnder": this part's shadower pixels go beneath another category (e.g.
@@ -237,7 +237,7 @@ async function composeSelection(sel) {
       main = rest;
     }
     if (!byCat.has(cat.key)) byCat.set(cat.key, []);
-    byCat.get(cat.key).push({ pixels: main, palette, shade, fixed, onTop: !!catConfig(cat.key).onTop });
+    byCat.get(cat.key).push({ pixels: main, palette, shade, fixed, onTop: !!(cat.onTopTick && item.onTop) });
   }
   // Fallback layers: e.g. underwear whenever nothing is picked under Bottoms.
   for (const fb of config.fallbacks || []) {
@@ -455,6 +455,7 @@ function restore() {
         pal2: i.pal2 === null ? null : i.pal2 && findPalette(i.pal2) ? i.pal2 : undefined,
         scleraOn: !!(cat.sclera && i.scleraOn),
         mirrored: !!(cat.mirror && i.mirrored),
+        onTop: !!(cat.onTopTick && i.onTop),
         sideSplit: !!(cat.sideSplit && i.sideSplit),
         part2: cat.sidePart && i.part2 && findPart(cat, i.part2) ? i.part2 : undefined,
         ownTone: !!(isLinked(key) && i.ownTone),
@@ -807,6 +808,17 @@ function mirrorControl(item) {
     el("label", { class: "hetero-label", for: "mirror-tick" }, box, el("span", {}, "Mirror")));
 }
 
+// "Show on top": this accessory renders above everything, including outer-layer parts
+// like beards that would otherwise cover it. Off by default (a necklace sits under a beard).
+function onTopControl(item) {
+  const box = el("input", {
+    type: "checkbox", id: "on-top-tick", checked: !!item.onTop,
+    on: { change: () => { item.onTop = box.checked; changed(); } },
+  });
+  return el("div", { class: "hetero" },
+    el("label", { class: "hetero-label", for: "on-top-tick" }, box, el("span", {}, "Show on top")));
+}
+
 // Heterochromia: a tick box, and when ticked a second row of colours for the other eye.
 function heteroControl(cat, item, own, ownKey) {
   const wrap = el("div", { class: "hetero" });
@@ -1086,6 +1098,7 @@ function renderPalettes() {
   if (isLinked(cat.key)) box.append(ownToneControl(cat, item, own, ownKey));
   if (cat.sidePart) box.append(sidePartControl(cat, item));
   if (cat.mirror) box.append(mirrorControl(item));
+  if (cat.onTopTick) box.append(onTopControl(item));
   if (cat.heterochromia) box.append(heteroControl(cat, item, own, ownKey));
   if (cat.sclera) box.append(scleraControl(cat, item, own, ownKey));
   if (cat.shade) box.append(shadeControl(cat, item));
@@ -1312,6 +1325,7 @@ function buildCategories() {
       heterochromia: !!cfg.heterochromia,
       sclera: !!cfg.sclera,
       mirror: !!cfg.mirror,
+      onTopTick: !!cfg.onTopTick,
       sideSplit: !!cfg.sideSplit,
       sidePart: !!cfg.sidePart,
       limbSides: cfg.limbSides,
