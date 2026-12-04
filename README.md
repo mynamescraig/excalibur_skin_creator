@@ -62,6 +62,19 @@ Set `"linked": false` to let each category choose separately.
   skin tone until a specific palette is picked (on for the mouth).
 - `"position": {"min": -1, "max": 2}` adds a Position slider that moves the part up
   (negative) or down (positive) that many pixels inside the face (on for eyes).
+- Top-level `"music"`: optional background music, off until the player turns it on.
+  Put audio files (`.mp3` or `.ogg`; a few MB each) in `assets/music/` and list them:
+  ```json
+  "music": {
+    "volume": 0.35,
+    "tracks": [
+      {"file": "assets/music/tavern.mp3", "title": "Tavern Evening", "artist": "Some Composer",
+       "link": "https://example.com/where-you-got-it", "license": "Royalty-free"}
+    ]
+  }
+  ```
+  With no tracks the ♪ Music button stays hidden. Several tracks play in turn, starting
+  at a random one. The credit (title, artist, link, licence) shows while music plays.
 - Top-level `"menu"`: sections of the left-hand list and the categories in each, in order,
   e.g. `{"label": "Head", "items": ["body/eyes", "body/hair"]}`. Only the menu changes:
   folders and layer order stay as they are. Categories not listed go at the end.

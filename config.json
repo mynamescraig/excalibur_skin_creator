@@ -1,6 +1,6 @@
 {
   "title": "Excalibur Skin Creator",
-  "paths": {"parts": "assets", "palettes": "assets/palettes", "ignore": ["palettes", "program"]},
+  "paths": {"parts": "assets", "palettes": "assets/palettes", "ignore": ["palettes", "program", "music"]},
   "tones": [87, 111, 135, 159, 183, 207, 231, 255],
   "fixedColors": {"#ff0000": "#ffffff"},
   "sclera": {"key": "#ff0000"},
@@ -10,6 +10,10 @@
   "shadower": {"file": "assets/palettes/shadower.png", "follows": "skin"},
   "paletteSets": {"skin": {"label": "Skin tones", "linked": true}},
   "groups": {"body": "Body", "style": "Style"},
+  "music": {
+    "volume": 0.35,
+    "tracks": []
+  },
   "menu": [
     {"label": "Head", "items": ["body/head", "body/ears", "body/eyes", "body/eyebrows", "body/mouths", "body/facial_hair", "body/hair"]},
     {"label": "Body", "items": ["body/body", "body/arms", "body/legs", "body/markings"]},
