@@ -590,7 +590,6 @@ function hoverPart(cat, partId) {
   updatePreview();
 }
 
-// Plain average of a palette's colours, shown on its gem.
 // Order each palette list by its average colour: greys first, then around the colour
 // wheel in 12 hue steps (red, orange, yellow ... purple), darkest to lightest within a step.
 async function sortPalettesByColour() {
@@ -635,11 +634,31 @@ function gem(ref, name, activeRef, nameEl, onPick = pickPalette) {
       pointerleave: () => { nameEl.textContent = nameEl.dataset.current; nameEl.classList.remove("previewing"); },
     },
   });
-  paletteColors(ref).then((colors) => {
+  paletteColors(ref).then(async (colors) => {
     const [r, g, b] = averageColor(colors);
     btn.style.backgroundColor = `rgb(${r},${g},${b})`;
+    const icon = await swatchIcon(colors);
+    if (icon) { btn.style.backgroundImage = `url(${icon})`; btn.classList.add("swatch"); }
   });
   return btn;
+}
+
+// The palette icon (config.paletteIcon, an 8x8 picture drawn in the grey tones) recoloured
+// with a palette, so each button shows the palette's real shades. Non-grey pixels (the
+// frame) stay as drawn. Cached per palette.
+const swatchCache = new Map();
+async function swatchIcon(colors) {
+  if (!config.paletteIcon) return null;
+  const k = colors.map((c) => c.join(",")).join("|");
+  if (!swatchCache.has(k)) swatchCache.set(k, (async () => {
+    const im = await loadImageData(config.paletteIcon);
+    if (!im) return null;
+    const c = document.createElement("canvas");
+    c.width = im.w; c.height = im.h;
+    c.getContext("2d").putImageData(new ImageData(C.recolor(im.data, colors, lut), im.w, im.h), 0, 0);
+    return c.toDataURL();
+  })());
+  return swatchCache.get(k);
 }
 
 // The base palette (assets/palettes/base.png, the grey tone key) is offered in every
