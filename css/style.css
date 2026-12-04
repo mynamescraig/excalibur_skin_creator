@@ -119,11 +119,15 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
   width: 100%; text-align: left; background: none; border: none;
   padding: 7px 10px; position: relative;
 }
+/* Category markers, drawn as 5x5 pixel art (assets/program/rail_*.png) at 3x:
+   dark = no parts yet, outline = nothing picked, solid = something picked. */
 .rail-item .gem {
-  width: 8px; height: 8px; transform: rotate(45deg); justify-self: center;
-  border: 1px solid var(--ash); background: transparent;
+  width: 15px; height: 15px; justify-self: center;
+  background: url("../assets/program/rail_unset.png") center / 100% 100% no-repeat;
+  image-rendering: pixelated;
 }
-.rail-item.filled .gem { background: var(--ash); }
+.rail-item.empty .gem { background-image: url("../assets/program/rail_empty.png"); }
+.rail-item.filled .gem { background-image: url("../assets/program/rail_filled.png"); }
 .rail-item .rail-name { font-family: var(--display); font-size: 18px; line-height: 1.2; }
 .rail-item .rail-sel {
   grid-column: 2; font-size: 12px; color: var(--ash);
@@ -138,7 +142,7 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
   content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px; background: var(--gilt);
 }
 .rail-item.active .rail-name { color: var(--gilt-bright); }
-.rail-item.active .gem { border-color: var(--gilt); background: var(--gilt); box-shadow: 0 0 0 2px rgba(201, 164, 92, 0.3), 0 0 0 4px rgba(201, 164, 92, 0.12); }
+.rail-item.active .gem { filter: brightness(1.35); }
 .rail-item.empty .rail-name { color: #6f6455; }
 
 /* ---------- stage: the character ---------- */
