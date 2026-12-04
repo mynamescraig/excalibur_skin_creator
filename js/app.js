@@ -642,6 +642,11 @@ function gem(ref, name, activeRef, nameEl, onPick = pickPalette) {
   return btn;
 }
 
+// The base palette (assets/palettes/base.png, the grey tone key) is offered in every
+// colour row: picking it leaves a part in its drawn greys.
+const BASE_SET = "_base";
+const withBase = (list) => (paletteCats[BASE_SET] ? [...list, ...paletteCats[BASE_SET]] : list);
+
 // The left eye's palette: undefined = same as the right eye, null = unpainted.
 // Fixed-colour map with the eye whites (sclera key) set to a palette's average colour.
 async function scleraFixed(ref, shade = 0) {
@@ -726,7 +731,7 @@ function ownToneControl(cat, item, own, ownKey) {
   const pickL = (ref) => { item.palL = ref; changed(); };
   wrap.append(el("div", { class: "palettes-head hetero-head" }, el("h3", {}, `Left ${word}`), nameEl));
   const row = el("div", { class: "gem-row" });
-  for (const p of own) row.append(gem({ cat: ownKey, id: p.id }, p.name, activeL, nameEl, pickL));
+  for (const p of own) row.append(gem({ cat: p.cat ?? ownKey, id: p.id }, p.name, activeL, nameEl, pickL));
   wrap.append(row);
   wrap.append(moreColours(ownKey, activeL, nameEl, pickL, "morePalettesL"));
   return wrap;
@@ -767,7 +772,7 @@ function heteroControl(cat, item, own, ownKey) {
     const pick2 = (ref) => { item.pal2 = ref; changed(); };
     wrap.append(el("div", { class: "palettes-head hetero-head" }, el("h3", {}, "Left eye"), nameEl));
     const row = el("div", { class: "gem-row" });
-    for (const p of own) row.append(gem({ cat: ownKey, id: p.id }, p.name, pal2Of(item), nameEl, pick2));
+    for (const p of own) row.append(gem({ cat: p.cat ?? ownKey, id: p.id }, p.name, pal2Of(item), nameEl, pick2));
     wrap.append(row);
     wrap.append(moreColours(ownKey, pal2Of(item), nameEl, pick2, "morePalettes2"));
   }
@@ -808,7 +813,7 @@ function scleraControl(cat, item, own, ownKey) {
     if (toggle) h3.append(toggle);
     wrap.append(el("div", { class: "palettes-head hetero-head" }, h3, nameEl));
     const row = el("div", { class: "gem-row" });
-    for (const p of own) row.append(gem({ cat: ownKey, id: p.id }, p.name, activeRef, nameEl, onPick));
+    for (const p of own) row.append(gem({ cat: p.cat ?? ownKey, id: p.id }, p.name, activeRef, nameEl, onPick));
     wrap.append(row);
     wrap.append(moreColours(ownKey, activeRef, nameEl, onPick, flagKey));
   };
@@ -995,10 +1000,10 @@ function renderPalettes() {
   box.append(el("div", { class: "palettes-head" }, el("h3", {}, heading), nameEl));
 
   const ownKey = paletteSet(cat.key);
-  const own = paletteCats[ownKey] || [];
+  const own = withBase(paletteCats[ownKey] || []);
   const row = el("div", { class: "gem-row" });
   if (cat.follows) row.append(gem({ follow: cat.follows }, followLabel(cat.follows), item.pal, nameEl));
-  if (own.length) for (const p of own) row.append(gem({ cat: ownKey, id: p.id }, p.name, item.pal, nameEl));
+  if (own.length) for (const p of own) row.append(gem({ cat: p.cat ?? ownKey, id: p.id }, p.name, item.pal, nameEl));
   else if (!cat.follows) row.append(el("p", { class: "hint" }, `No palettes in ${config.paths?.palettes ?? "palettes"}/${ownKey}/ yet.`));
   box.append(row);
   if ((cat.heterochromia && item.hetero) || (cat.limbSides && item.ownTone && item.sideTones)) {
@@ -1031,7 +1036,7 @@ function moreColours(ownKey, activeRef, nameEl, onPick, flagKey) {
   const open = !!state[flagKey];
   const rank = (k) => { const i = cats.findIndex((c) => c.key === k); return i < 0 ? Infinity : i; };
   const otherKeys = Object.keys(paletteCats)
-    .filter((k) => k !== ownKey && paletteCats[k].length)
+    .filter((k) => k !== ownKey && k !== BASE_SET && paletteCats[k].length)
     .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   wrap.append(el("button", {
     type: "button", class: "more-toggle", "aria-expanded": String(open),
@@ -1245,6 +1250,9 @@ function buildCategories() {
   for (const cfg of config.categories || []) add(cfg.key, cfg);
   for (const key of Object.keys(manifest.parts || {})) add(key);
   paletteCats = manifest.palettes || {};
+  if (config.basePalette) {
+    paletteCats[BASE_SET] = [{ id: "base", name: config.basePalette.name || "Base", file: config.basePalette.file, cat: BASE_SET }];
+  }
 }
 
 // Menu order groups categories; draw order (layering) is the config order.
