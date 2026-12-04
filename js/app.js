@@ -154,7 +154,8 @@ function selWith(cat, partId) {
   } else {
     sel[cat.key] = [{ part: partId, pal: startingPalette(cat.key), shade: items[0]?.shade ?? 0, offset: items[0]?.offset ?? 0,
       hetero: items[0]?.hetero ?? false, pal2: items[0]?.pal2, scleraOn: items[0]?.scleraOn, scleraPal: items[0]?.scleraPal, scleraPal2: items[0]?.scleraPal2, scleraShade: items[0]?.scleraShade, scleraShade2: items[0]?.scleraShade2,
-      shade2: items[0]?.shade2, offset2: items[0]?.offset2, mirrored: items[0]?.mirrored, sideSplit: items[0]?.sideSplit, part2: items[0]?.part2 }];
+      shade2: items[0]?.shade2, offset2: items[0]?.offset2, mirrored: items[0]?.mirrored, sideSplit: items[0]?.sideSplit, part2: items[0]?.part2,
+      ownTone: items[0]?.ownTone, sideTones: items[0]?.sideTones, palL: items[0]?.palL }];
   }
   return sel;
 }
@@ -204,7 +205,14 @@ async function composeSelection(sel) {
         jobs.push(Promise.all([cat, halves.then((h) => shift(h[0], dyR)), paletteColors(item.pal), item.shade || 0, fixed]));
         jobs.push(Promise.all([cat, halves.then((h) => shift(h[1], dyL)), paletteColors(pal2), shade2, fixed2]));
       } else {
-        jobs.push(Promise.all([cat, raw.then((px) => shift(px, dyR)), paletteColors(item.pal), item.shade || 0, fixed]));
+        if (cat.limbSides && item.ownTone && item.sideTones) {
+          // right and left limbs in their own tones
+          const halves = raw.then((px) => (px ? C.splitLimbs(px, cat.limbSides) : [null, null]));
+          jobs.push(Promise.all([cat, halves.then((h) => h[0]), paletteColors(item.pal), item.shade || 0, fixed]));
+          jobs.push(Promise.all([cat, halves.then((h) => h[1]), paletteColors(item.palL === undefined ? item.pal : item.palL), item.shade || 0, fixed]));
+        } else {
+          jobs.push(Promise.all([cat, raw.then((px) => shift(px, dyR)), paletteColors(item.pal), item.shade || 0, fixed]));
+        }
       }
     }
   }
@@ -269,7 +277,8 @@ function pickPart(cat, partId) {
       if (items[0]?.part !== partId) pendingReaction = cat.key;
       state.sel[cat.key] = [{ part: partId, pal: items[0]?.pal ?? startingPalette(cat.key), shade: items[0]?.shade ?? 0, offset: items[0]?.offset ?? 0,
         hetero: items[0]?.hetero ?? false, pal2: items[0]?.pal2, scleraOn: items[0]?.scleraOn, scleraPal: items[0]?.scleraPal, scleraPal2: items[0]?.scleraPal2, scleraShade: items[0]?.scleraShade, scleraShade2: items[0]?.scleraShade2,
-      shade2: items[0]?.shade2, offset2: items[0]?.offset2, mirrored: items[0]?.mirrored, sideSplit: items[0]?.sideSplit, part2: items[0]?.part2 }];
+      shade2: items[0]?.shade2, offset2: items[0]?.offset2, mirrored: items[0]?.mirrored, sideSplit: items[0]?.sideSplit, part2: items[0]?.part2,
+      ownTone: items[0]?.ownTone, sideTones: items[0]?.sideTones, palL: items[0]?.palL }];
       state.focus[cat.key] = partId;
     }
   }
@@ -279,11 +288,11 @@ function pickPart(cat, partId) {
 function pickPalette(ref) {
   const item = focusedItem(state.active);
   if (!item) return;
-  if (isLinked(state.active)) {
+  if (isLinked(state.active) && !item.ownTone) {
     const set = paletteSet(state.active);
     state.linked[set] = ref;
     for (const c of cats) {
-      if (paletteSet(c.key) === set) for (const i of selOf(c.key)) i.pal = ref;
+      if (paletteSet(c.key) === set) for (const i of selOf(c.key)) if (!i.ownTone) i.pal = ref;
     }
   } else {
     item.pal = ref;
@@ -407,6 +416,9 @@ function restore() {
         mirrored: !!(cat.mirror && i.mirrored),
         sideSplit: !!(cat.sideSplit && i.sideSplit),
         part2: cat.sidePart && i.part2 && findPart(cat, i.part2) ? i.part2 : undefined,
+        ownTone: !!(isLinked(key) && i.ownTone),
+        sideTones: !!(cat.limbSides && i.sideTones),
+        palL: i.palL === null ? null : i.palL && findPalette(i.palL) ? i.palL : undefined,
         scleraPal: i.scleraPal === null ? null : i.scleraPal && findPalette(i.scleraPal) ? i.scleraPal : undefined,
         scleraShade: Number.isInteger(i.scleraShade) ? Math.max(-7, Math.min(7, i.scleraShade)) : 0,
         scleraShade2: Number.isInteger(i.scleraShade2) ? Math.max(-7, Math.min(7, i.scleraShade2)) : undefined,
@@ -435,6 +447,7 @@ function selectCategory(key) {
   state.morePalettes2 = false;
   state.morePalettes3 = false;
   state.morePalettes4 = false;
+  state.morePalettesL = false;
   state.hover = null;
   focusCamera(catByKey.get(key));
   changed();
@@ -680,6 +693,42 @@ function sidePartControl(cat, item) {
     });
   }
   wrap.append(grid);
+  return wrap;
+}
+
+// "Own skin tone": stop following the shared skin tone. Arms and legs can then also
+// take a different tone on each side.
+function ownToneControl(cat, item, own, ownKey) {
+  const wrap = el("div", { class: "own-tone" });
+  const set = paletteSet(cat.key);
+  const tick = (id, text, checked, onChange) => {
+    const box = el("input", { type: "checkbox", id, checked, on: { change: () => onChange(box.checked) } });
+    return el("div", { class: "hetero" }, el("label", { class: "hetero-label", for: id }, box, el("span", {}, text)));
+  };
+  wrap.append(tick("own-tone-tick", "Own skin tone", !!item.ownTone, (on) => {
+    item.ownTone = on;
+    if (!on) { item.pal = state.linked[set] ?? defaultPalette(cat.key); item.sideTones = false; }
+    changed();
+  }));
+  if (!(cat.limbSides && item.ownTone)) return wrap;
+
+  const word = { arms: "arm", legs: "leg" }[cat.limbSides];
+  wrap.append(tick("side-tone-tick", "Different tone for each side", !!item.sideTones, (on) => {
+    item.sideTones = on;
+    if (on && item.palL === undefined) item.palL = item.pal;
+    changed();
+  }));
+  if (!item.sideTones) return wrap;
+
+  const activeL = item.palL === undefined ? item.pal : item.palL;
+  const current = paletteLabel(activeL);
+  const nameEl = el("span", { class: "palette-name", "data-current": current }, current);
+  const pickL = (ref) => { item.palL = ref; changed(); };
+  wrap.append(el("div", { class: "palettes-head hetero-head" }, el("h3", {}, `Left ${word}`), nameEl));
+  const row = el("div", { class: "gem-row" });
+  for (const p of own) row.append(gem({ cat: ownKey, id: p.id }, p.name, activeL, nameEl, pickL));
+  wrap.append(row);
+  wrap.append(moreColours(ownKey, activeL, nameEl, pickL, "morePalettesL"));
   return wrap;
 }
 
@@ -940,7 +989,9 @@ function renderPalettes() {
 
   const current = paletteLabel(item.pal);
   const nameEl = el("span", { class: "palette-name", "data-current": current }, current);
-  const heading = cat.heterochromia && item.hetero ? "Right eye" : "Colour";
+  const sideWord = { arms: "arm", legs: "leg" }[cat.limbSides];
+  const heading = cat.heterochromia && item.hetero ? "Right eye"
+    : cat.limbSides && item.ownTone && item.sideTones ? `Right ${sideWord}` : "Colour";
   box.append(el("div", { class: "palettes-head" }, el("h3", {}, heading), nameEl));
 
   const ownKey = paletteSet(cat.key);
@@ -950,9 +1001,10 @@ function renderPalettes() {
   if (own.length) for (const p of own) row.append(gem({ cat: ownKey, id: p.id }, p.name, item.pal, nameEl));
   else if (!cat.follows) row.append(el("p", { class: "hint" }, `No palettes in ${config.paths?.palettes ?? "palettes"}/${ownKey}/ yet.`));
   box.append(row);
-  if (cat.heterochromia && item.hetero) {
+  if ((cat.heterochromia && item.hetero) || (cat.limbSides && item.ownTone && item.sideTones)) {
     box.append(moreColours(ownKey, item.pal, nameEl, pickPalette, "morePalettes"));
   }
+  if (isLinked(cat.key)) box.append(ownToneControl(cat, item, own, ownKey));
   if (cat.sidePart) box.append(sidePartControl(cat, item));
   if (cat.mirror) box.append(mirrorControl(item));
   if (cat.heterochromia) box.append(heteroControl(cat, item, own, ownKey));
@@ -960,13 +1012,14 @@ function renderPalettes() {
   if (cat.shade) box.append(shadeControl(cat, item));
   if (cat.position) box.append(positionControl(cat, item));
 
-  if (isLinked(cat.key)) {
-    const sharers = cats.filter((c) => c.parts.length && paletteSet(c.key) === ownKey).map((c) => c.label);
+  if (isLinked(cat.key) && !item.ownTone) {
+    const sharers = cats.filter((c) => c.parts.length && paletteSet(c.key) === ownKey
+      && !selOf(c.key).some((i) => i.ownTone)).map((c) => c.label);
     const setLabel = config.paletteSets[ownKey].label || pretty(ownKey);
     box.append(el("p", { class: "hint" }, `${setLabel} are shared by ${sharers.join(", ")}.`));
   }
 
-  if (!(cat.heterochromia && item.hetero)) {
+  if (!(cat.heterochromia && item.hetero) && !(cat.limbSides && item.ownTone && item.sideTones)) {
     box.append(moreColours(ownKey, item.pal, nameEl, pickPalette, "morePalettes"));
   }
 }
@@ -1181,6 +1234,7 @@ function buildCategories() {
       mirror: !!cfg.mirror,
       sideSplit: !!cfg.sideSplit,
       sidePart: !!cfg.sidePart,
+      limbSides: cfg.limbSides,
       followsPosition: cfg.followsPosition,
       position: cfg.position ? { min: cfg.position.min ?? 0, max: cfg.position.max ?? 0 } : null,
       parts: manifest.parts[key] || [],
