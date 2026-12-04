@@ -219,6 +219,27 @@ export function mirrorSkin(src, slim = false) {
   return out;
 }
 
+// Texture areas of each limb (base + outer layer): [x, y, w, h].
+export const LIMB_RECTS = {
+  arms: { right: [[40, 16, 16, 16], [40, 32, 16, 16]], left: [[32, 48, 16, 16], [48, 48, 16, 16]] },
+  legs: { right: [[0, 16, 16, 16], [0, 32, 16, 16]], left: [[16, 48, 16, 16], [0, 48, 16, 16]] },
+};
+
+// Split a part into [right limb + everything else, left limb] for "arms" or "legs".
+export function splitLimbs(src, kind) {
+  const first = new Uint8ClampedArray(src);
+  const second = new Uint8ClampedArray(src.length);
+  for (const [rx, ry, rw, rh] of LIMB_RECTS[kind].left) {
+    for (let y = ry; y < ry + rh; y++) {
+      for (let x = rx; x < rx + rw; x++) {
+        const o = (y * SKIN_W + x) * 4;
+        for (let c = 0; c < 4; c++) { second[o + c] = src[o + c]; first[o + c] = 0; }
+      }
+    }
+  }
+  return [first, second];
+}
+
 // Standard "source over" alpha compositing of src onto dst (in place).
 export function compositeOver(dst, src) {
   for (let o = 0; o < dst.length; o += 4) {
