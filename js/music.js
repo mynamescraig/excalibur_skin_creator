@@ -1,0 +1,108 @@
+// Background music: an optional, toggleable playlist of audio files hosted with the site
+// (config.json "music"). Off until the player turns it on; browsers won't play sound
+// before a tap anyway. The choice is remembered, and a remembered "on" resumes on the
+// first tap of the next visit. Each track's credit is shown while it plays.
+
+const PREF_KEY = "excalibur-skin-creator:music";
+
+export function initMusic(cfg, { versioned = (p) => p } = {}) {
+  const tracks = (cfg?.tracks || []).filter((t) => t && t.file);
+  const toggle = document.getElementById("btn-music");
+  const credit = document.getElementById("music-credit");
+  if (!tracks.length || !toggle || !credit) return;   // nothing to play: keep the button hidden
+
+  const volume = Math.min(1, Math.max(0, cfg.volume ?? 0.35));
+  let audio = null, index = 0, on = false, fadeTimer = null;
+  let wanted = false;
+  try { wanted = localStorage.getItem(PREF_KEY) === "on"; } catch { /* storage blocked */ }
+
+  const remember = (v) => { try { localStorage.setItem(PREF_KEY, v ? "on" : "off"); } catch { /* fine */ } };
+
+  function showCredit(t) {
+    credit.replaceChildren();
+    const by = t.artist ? ` by ${t.artist}` : "";
+    const label = `${t.title || "Untitled"}${by}`;
+    credit.append("♪ ");
+    if (t.link) {
+      const a = document.createElement("a");
+      a.href = t.link; a.target = "_blank"; a.rel = "noopener"; a.textContent = label;
+      credit.append(a);
+    } else credit.append(label);
+    if (t.license) credit.append(` · ${t.license}`);
+    credit.hidden = false;
+  }
+
+  function fadeTo(target, ms, then) {
+    clearInterval(fadeTimer);
+    const start = audio.volume, steps = Math.max(1, Math.round(ms / 50));
+    let i = 0;
+    fadeTimer = setInterval(() => {
+      i++;
+      audio.volume = Math.min(1, Math.max(0, start + (target - start) * (i / steps)));
+      if (i >= steps) { clearInterval(fadeTimer); then?.(); }
+    }, 50);
+  }
+
+  function load(i) {
+    index = (i + tracks.length) % tracks.length;
+    audio.src = versioned(tracks[index].file);
+    showCredit(tracks[index]);
+  }
+
+  function ensureAudio() {
+    if (audio) return;
+    audio = new Audio();
+    audio.preload = "auto";
+    audio.loop = tracks.length === 1;
+    audio.addEventListener("ended", () => { load(index + 1); if (on) audio.play().catch(() => {}); });
+    load(Math.floor(Math.random() * tracks.length));
+  }
+
+  function render() {
+    toggle.textContent = on ? "♪ Music: on" : "♪ Music: off";
+    toggle.setAttribute("aria-pressed", String(on));
+    credit.hidden = !on;
+  }
+
+  async function start() {
+    ensureAudio();
+    on = true; render();
+    audio.volume = 0;
+    for (let tries = 0; tries < tracks.length; tries++) {
+      try { await audio.play(); fadeTo(volume, 1200); return; }
+      catch (err) {
+        if (err?.name === "NotAllowedError") break;   // browser wants a tap first
+        console.warn("Music track can't play, trying the next", tracks[index]?.file, err);
+        load(index + 1);                             // missing/broken file: skip it
+      }
+    }
+    on = false; render();
+  }
+  function stop() {
+    on = false; render();
+    if (audio) fadeTo(0, 400, () => audio.pause());
+  }
+
+  toggle.hidden = false;
+  toggle.addEventListener("click", () => {
+    if (on) { stop(); remember(false); } else { start(); remember(true); }
+  });
+
+  // Remembered "on": start with the first tap anywhere (browsers need one).
+  if (wanted) {
+    const kick = (e) => {
+      if (e.target === toggle) return;            // the toggle handles itself
+      window.removeEventListener("pointerdown", kick, true);
+      if (!on) start();
+    };
+    window.addEventListener("pointerdown", kick, true);
+  }
+
+  // Quiet while the tab is in the background; pick up again on return.
+  document.addEventListener("visibilitychange", () => {
+    if (!audio || !on) return;
+    if (document.hidden) audio.pause(); else audio.play().catch(() => {});
+  });
+
+  render();
+}

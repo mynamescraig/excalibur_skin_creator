@@ -1,5 +1,6 @@
 import * as C from "./compose.js";
 import { decodePNG, encodePNG } from "./png.js";
+import { initMusic } from "./music.js";
 import { createCheckOutAnimation } from "./animate.js";
 import { initPixelFx } from "./pixelfx.js";
 
@@ -1512,6 +1513,7 @@ async function init() {
 
   for (const b of document.querySelectorAll("[data-view]")) b.addEventListener("click", () => setView(b.dataset.view));
   $("#btn-download").addEventListener("click", download);
+  initMusic(config.music, { versioned: (p) => p });
   $("#btn-random").addEventListener("click", randomise);
   $("#btn-reset").addEventListener("click", reset);
   $("#btn-prev").addEventListener("click", () => cycle(-1));

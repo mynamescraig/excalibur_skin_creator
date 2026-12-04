@@ -98,6 +98,14 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
   font-family: var(--display); font-size: 15px; color: var(--ash); cursor: pointer;
 }
 .true-random input { accent-color: var(--gilt); width: 15px; height: 15px; margin: 0; cursor: pointer; }
+#btn-music[aria-pressed="true"] { color: var(--gilt-bright); }
+/* Credit for the playing track, under the top-bar buttons */
+.music-credit {
+  position: absolute; right: 26px; top: 58px; margin: 0; max-width: 46vw;
+  font-size: 13px; color: var(--ash); text-align: right;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.music-credit a { color: var(--gilt); }
 .true-random:hover { color: var(--bone); }
 
 /* ---------- left rail: the steps of the builder ---------- */
@@ -366,6 +374,7 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
   .topbar { order: 1; height: auto; padding: 12px 14px 6px; flex-wrap: wrap; gap: 4px 12px; }
   .topbar h1 { font-size: 21px; white-space: nowrap; }
   .topbar-actions { gap: 2px; margin-left: auto; }
+  .music-credit { position: static; order: 3; flex-basis: 100%; max-width: none; text-align: left; }
   .btn-quiet { padding: 4px 8px; font-size: 16px; }
   .true-random { font-size: 14px; margin-right: 4px; }
 
