@@ -500,9 +500,9 @@ function renderCategories() {
   nav.replaceChildren();
   let lastGroup = null;
   for (const cat of menuOrder()) {
-    if (cat.group !== lastGroup) {
-      nav.append(el("div", { class: "rail-group" }, cat.groupLabel));
-      lastGroup = cat.group;
+    if (cat.menuLabel !== lastGroup) {
+      nav.append(el("div", { class: "rail-group" }, cat.menuLabel));
+      lastGroup = cat.menuLabel;
     }
     const names = selOf(cat.key).map((i) => findPart(cat, i.part)?.name).filter(Boolean);
     const sub = !cat.parts.length ? "Nothing here yet" : names.length ? names.join(", ") : "None";
@@ -1344,11 +1344,25 @@ function buildCategories() {
   }
 }
 
-// Menu order groups categories; draw order (layering) is the config order.
+// Menu order: config "menu" lists sections (e.g. Head, Body, Clothing) and the
+// categories in each, in display order. Anything not listed falls back to its folder
+// group at the end. Only the menu changes; draw order (layering) is the config order.
+let menuCache = null;
 function menuOrder() {
+  if (menuCache) return menuCache;
+  const out = [], placed = new Set();
+  for (const section of config.menu || []) {
+    for (const key of section.items || []) {
+      const cat = catByKey.get(key);
+      if (!cat || placed.has(key)) continue;
+      cat.menuLabel = section.label; placed.add(key); out.push(cat);
+    }
+  }
+  const rest = cats.filter((c) => !placed.has(c.key));
   const groups = [];
-  for (const c of cats) if (!groups.includes(c.group)) groups.push(c.group);
-  return groups.flatMap((g) => cats.filter((c) => c.group === g));
+  for (const c of rest) if (!groups.includes(c.group)) groups.push(c.group);
+  for (const g of groups) for (const c of rest.filter((x) => x.group === g)) { c.menuLabel = c.groupLabel; out.push(c); }
+  return (menuCache = out);
 }
 
 async function init() {
@@ -1379,7 +1393,7 @@ async function init() {
   await sortPalettesByColour();
   restore();
   ensureRequired();
-  if (!state.active) state.active = (cats.find((c) => c.parts.length) || cats[0])?.key ?? null;
+  if (!state.active) state.active = (menuOrder().find((c) => c.parts.length) || cats[0])?.key ?? null;
 
   for (const b of document.querySelectorAll("[data-view]")) b.addEventListener("click", () => setView(b.dataset.view));
   for (const b of document.querySelectorAll("[data-model]")) b.addEventListener("click", () => setModel(b.dataset.model));
