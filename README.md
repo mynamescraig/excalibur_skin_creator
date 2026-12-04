@@ -71,6 +71,8 @@ Set `"linked": false` to let each category choose separately.
 - `"sclera": true` adds a "Colour sclera" tick. Ticked, it adds a Sclera colour section; the eye
   whites (`#ff0000`, set under `"sclera"` at the top of `config.json`) take that palette's average colour.
 - `"mirror": true` adds a Mirror tick that flips the part left/right around the character (on for hair).
+- `"onTopTick": true` adds a "Show on top" tick per part: ticked, the part renders above everything,
+  including outer-layer parts such as beards that would otherwise cover it (on for accessories).
 - `"followsPosition": "body/eyes"` makes the part move up/down with that category (eyebrows follow the
   eyes; each brow follows its own eye). A tick on both panels turns this off.
 - `"sideSplit": true` adds a "Move each brow separately" tick that splits Position into right/left.
