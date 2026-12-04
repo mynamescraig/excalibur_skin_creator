@@ -311,25 +311,51 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
 
 /* ---------- small screens: stack stage, steps, options ---------- */
 @media (max-width: 1000px) {
-  body { overflow: auto; }
+  /* One column: title, model, step chips, options; a compact action bar fixed to the bottom. */
+  html, body { height: auto; min-height: 100%; }
+  body { overflow: visible; display: flex; flex-direction: column; padding-bottom: 128px; }
+  body > * { flex-shrink: 0; }
   .backdrop { position: fixed; }
-  .topbar, .bottombar, .frame, .stage { position: relative; }
-  .topbar { height: auto; padding: 14px 16px; }
-  .topbar h1 { font-size: 24px; }
-  .stage { left: auto; right: auto; top: auto; bottom: auto; height: 56vh; }
-  .rail { top: auto; bottom: auto; left: auto; width: auto; margin: 0 12px; }
+  .topbar, .frame, .stage { position: relative; }
+
+  .topbar { order: 1; height: auto; padding: 12px 14px 6px; flex-wrap: wrap; gap: 4px 12px; }
+  .topbar h1 { font-size: 21px; white-space: nowrap; }
+  .topbar-actions { gap: 2px; margin-left: auto; }
+  .btn-quiet { padding: 4px 8px; font-size: 16px; }
+  .true-random { font-size: 14px; margin-right: 4px; }
+
+  .stage { order: 2; left: auto; right: auto; top: auto; bottom: auto; height: 46vh; min-height: 280px; }
+
+  .rail { order: 3; top: auto; bottom: auto; left: auto; width: auto; margin: 4px 10px 0; }
   .frame-scroll { position: static; }
-  .rail .frame-scroll { display: flex; gap: 2px; overflow-x: auto; padding: 14px 10px 10px; }
-  .rail-group { display: none; }
-  .rail-item { flex: none; width: auto; grid-template-columns: 10px auto; }
-  .rail-item .rail-sel { display: none; }
-  .panel { top: auto; bottom: auto; right: auto; width: auto; margin: 16px 12px; }
-  .bottombar {
-    height: auto; flex-wrap: wrap; padding: 14px 16px 22px;
-    position: sticky; bottom: 0; background: rgba(14, 11, 8, 0.96);
+  .rail .frame-scroll {
+    display: flex; gap: 2px; overflow-x: auto; padding: 12px 8px 8px;
+    scroll-snap-type: x proximity;
   }
+  .rail-group { display: none; }
+  .rail-item { flex: none; width: auto; grid-template-columns: 10px auto; scroll-snap-align: start; padding: 6px 10px; }
+  .rail-item .rail-sel { display: none; }
+
+  .panel { order: 4; top: auto; bottom: auto; right: auto; width: auto; margin: 14px 10px 16px; }
+  .panel .frame-scroll { padding: 16px 14px 14px; }
+  .panel-head h2 { font-size: 28px; }
+  .parts-grid { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; }
+
+  .bottombar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+    height: auto; min-height: 64px; flex-wrap: wrap; gap: 8px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+    background: rgba(14, 11, 8, 0.97); border-top: 1px solid var(--gilt-faint);
+  }
+  .bottombar-left { gap: 6px; }
+  .bottombar-left { width: 100%; justify-content: space-between; }
+  .bottombar-right { width: 100%; margin-left: 0; gap: 8px; }
+  .bottombar-right .btn-accept { flex: 1; }
+  .seg-btn { padding: 6px 9px; font-size: 15px; }
+  .arms-word { display: none; }
   .drag-hint { display: none; }
-  .bottombar-right { margin-left: auto; }
+  .bottombar-right .hint { display: none; }
+  .btn-accept { padding: 8px 14px; font-size: 17px; box-shadow: 0 0 0 2px rgba(20,16,12,.9), 0 0 0 3px var(--gilt); }
+  .error { top: 40%; }
 }
 
 @media (prefers-reduced-motion: reduce) {
