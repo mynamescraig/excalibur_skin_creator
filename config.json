@@ -5,6 +5,7 @@
   "fixedColors": {"#ff0000": "#ffffff"},
   "sclera": {"key": "#ff0000"},
   "fallbacks": [{"file": "assets/underwear.png", "unless": "style/bottoms"}],
+  "basePalette": {"file": "assets/palettes/base.png", "name": "Base"},
   "shadower": {"file": "assets/palettes/shadower.png", "follows": "skin"},
   "paletteSets": {"skin": {"label": "Skin tones", "linked": true}},
   "groups": {"body": "Body", "style": "Style"},

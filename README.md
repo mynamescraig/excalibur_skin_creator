@@ -38,6 +38,9 @@ All art lives in folders. Adding a part or palette means dropping in a PNG — n
   The rest are shown under "More palettes".
 - The first palette alphabetically is the default for that category.
 
+Every colour row also offers **Base** (`assets/palettes/base.png`, set under `"basePalette"` in
+`config.json`), which leaves the part in its drawn greys.
+
 ### Shared palette sets — `assets/palettes/<set>/<name>.png`
 
 Some palettes are used by several categories. Skin tones live in `assets/palettes/skin/`
