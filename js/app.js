@@ -1,4 +1,5 @@
 import * as C from "./compose.js";
+import { decodePNG, encodePNG } from "./png.js";
 import { createCheckOutAnimation } from "./animate.js";
 import { initPixelFx } from "./pixelfx.js";
 
@@ -41,22 +42,102 @@ const state = {
   followPosition: true, // eyebrows move with the eyes
 };
 
+// 2D canvases kept in ordinary memory rather than on the GPU. Phones wipe GPU-backed
+// canvases to save memory (e.g. after the tab sat in the background): the hidden skin
+// canvas then reads as transparent, which the 3D model's solid base layer shows as
+// black, and part thumbnails and swatches go blank. Memory-backed canvases aren't wiped.
+const CPU_CANVAS = { willReadFrequently: true };
+
 // ---------- loading ----------
+// Every image (part or palette) is decoded once and cached. Mobile browsers sometimes
+// hand back blank pixel data: under memory pressure, after the tab was in the background,
+// or for a file requested mid-deploy. A blank palette paints the character black and a
+// blank part vanishes. So each decode is checked: blank or failed loads are retried
+// another way, and anything still bad is NOT cached, so the next redraw tries again
+// instead of staying broken until the page is reloaded.
 const imageCache = new Map();
+
+const isBlank = (data) => { for (let i = 3; i < data.length; i += 4) if (data[i]) return false; return true; };
+
+function readPixels(source, w, h) {
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const ctx = c.getContext("2d", CPU_CANVAS);
+  ctx.drawImage(source, 0, 0);
+  return { w, h, data: ctx.getImageData(0, 0, w, h).data };
+}
+
+// Way 0: read the PNG bytes directly (js/png.js), never through a canvas, so privacy
+// browsers that nudge canvas colours (Brave) can't break exact colour matches.
+async function decodeOwn(blob) {
+  const im = await decodePNG(await blob.arrayBuffer());
+  if (!im) throw new Error("not a PNG this decoder handles");
+  return im;
+}
+// Way 1: createImageBitmap (doesn't stall in background tabs, unlike <img>.decode()).
+async function decodeBitmap(blob) {
+  const img = await createImageBitmap(blob, { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+  try { return readPixels(img, img.width, img.height); } finally { img.close?.(); }
+}
+// Way 2: a plain <img>, used when way 1 fails or comes back blank.
+function decodeImgElement(blob) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    const done = (fn) => (v) => { URL.revokeObjectURL(url); fn(v); };
+    img.onload = done(() => resolve(readPixels(img, img.naturalWidth, img.naturalHeight)));
+    img.onerror = done(() => reject(new Error("image decode failed")));
+    setTimeout(done(() => reject(new Error("image decode timed out"))), 8000);
+    img.src = url;
+  });
+}
+
+async function fetchImageData(path) {
+  let lastErr = null;
+  for (const cache of ["default", "reload"]) {           // second try skips the HTTP cache
+    try {
+      const res = await fetch(encodeURI(path), { cache });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      for (const decode of [decodeOwn, decodeBitmap, decodeImgElement]) {
+        try {
+          const im = await decode(blob);
+          if (!isBlank(im.data)) return { im, ok: true };
+          lastErr = new Error("decoded blank");
+        } catch (err) { lastErr = err; }
+      }
+    } catch (err) { lastErr = err; }
+  }
+  return { im: null, ok: false, err: lastErr };
+}
+
+// Coming back to the tab (or a page canvas being wiped by the browser to save memory)
+// redraws everything: part thumbnails, swatches and the model are rebuilt from the
+// decoded pixel data, which lives in ordinary memory and survives.
+function redrawAll() { if (config && manifest) changed(); }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") redrawAll(); });
+window.addEventListener("pageshow", (e) => { if (e.persisted) redrawAll(); });
+document.addEventListener("contextrestored", redrawAll, true);   // 2D canvases (Chrome 99+)
+
+// After a failed load, redraw a little later so the missing piece comes back on its
+// own (backing off: 1.5s, 3s, 6s ... up to 5 tries until a load succeeds again).
+let retryTimer = null, retryCount = 0;
+function scheduleRetryRedraw() {
+  if (retryTimer || retryCount >= 5) return;
+  retryTimer = setTimeout(() => { retryTimer = null; retryCount++; changed(); }, 1500 * 2 ** retryCount);
+}
+
 function loadImageData(path) {
   if (!imageCache.has(path)) {
-    imageCache.set(path, (async () => {
-      // fetch + createImageBitmap rather than <img>.decode(): the latter stalls in
-      // background tabs, which would leave the builder stuck on "Loading…".
-      const res = await fetch(encodeURI(path));
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const img = await createImageBitmap(await res.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
-      const c = document.createElement("canvas");
-      c.width = img.width; c.height = img.height;
-      const ctx = c.getContext("2d", { willReadFrequently: true });
-      ctx.drawImage(img, 0, 0);
-      return { w: c.width, h: c.height, data: ctx.getImageData(0, 0, c.width, c.height).data };
-    })().catch((err) => { console.warn("Could not load image", path, err); return null; }));
+    const job = fetchImageData(path).then(({ im, ok, err }) => {
+      if (!ok) {
+        console.warn("Could not load image (will retry)", path, err);
+        if (imageCache.get(path) === job) imageCache.delete(path);
+        scheduleRetryRedraw();
+      } else retryCount = 0;
+      return im;
+    });
+    imageCache.set(path, job);
   }
   return imageCache.get(path);
 }
@@ -604,7 +685,7 @@ function renderParts() {
         if (token !== thumbToken) return;
         const front = C.frontView(skin, state.model === "slim");
         const full = new ImageData(front, C.FRONT_W, C.FRONT_H);
-        cv.getContext("2d").putImageData(full, -crop.x, -crop.y, crop.x, crop.y, crop.w, crop.h);
+        cv.getContext("2d", CPU_CANVAS).putImageData(full, -crop.x, -crop.y, crop.x, crop.y, crop.w, crop.h);
       });
     }
     return tile;
@@ -697,7 +778,7 @@ async function swatchIcon(colors) {
     if (!im) return null;
     const c = document.createElement("canvas");
     c.width = im.w; c.height = im.h;
-    c.getContext("2d").putImageData(new ImageData(C.recolor(im.data, colors, lut), im.w, im.h), 0, 0);
+    c.getContext("2d", CPU_CANVAS).putImageData(new ImageData(C.recolor(im.data, colors, lut), im.w, im.h), 0, 0);
     return c.toDataURL();
   })());
   return swatchCache.get(k);
@@ -755,7 +836,7 @@ function sidePartControl(cat, item) {
     composeSelection(sel).then((skin) => {
       if (token !== thumbToken) return;
       const front = C.frontView(skin, state.model === "slim");
-      cv.getContext("2d").putImageData(new ImageData(front, C.FRONT_W, C.FRONT_H), -crop.x, -crop.y, crop.x, crop.y, crop.w, crop.h);
+      cv.getContext("2d", CPU_CANVAS).putImageData(new ImageData(front, C.FRONT_W, C.FRONT_H), -crop.x, -crop.y, crop.x, crop.y, crop.w, crop.h);
     });
   }
   wrap.append(grid);
@@ -1203,6 +1284,8 @@ function stepCamera() {
 
 // ---------- preview ----------
 const skinCanvas = document.createElement("canvas");
+// Not in the page, so the document-level listener can't see it: if it's wiped anyway, redraw.
+skinCanvas.addEventListener("contextrestored", () => redrawAll());
 skinCanvas.width = C.SKIN_W; skinCanvas.height = C.SKIN_H;
 let viewer = null;
 let motion = null;            // "checking itself out" animation controller
@@ -1215,9 +1298,10 @@ async function updatePreview() {
   const sel = hover ? selWith(hover, state.hover.part) : state.sel;
   const skin = await composeSelection(sel);
   if (token !== previewToken) return;
+  lastSkin = skin;
   const img = new ImageData(skin, C.SKIN_W, C.SKIN_H);
-  skinCanvas.getContext("2d").putImageData(img, 0, 0);
-  $("#flat").getContext("2d").putImageData(img, 0, 0);
+  skinCanvas.getContext("2d", CPU_CANVAS).putImageData(img, 0, 0);
+  $("#flat").getContext("2d", CPU_CANVAS).putImageData(img, 0, 0);
   if (viewer) viewer.loadSkin(skinCanvas, { model: state.model === "slim" ? "slim" : "default" });
   if (pendingReaction && motion && state.view === "3d") motion.react(pendingReaction);
   pendingReaction = null;
@@ -1243,6 +1327,11 @@ function setupViewer() {
     viewer.controls.maxDistance = 90;
     viewer.globalLight.intensity = 2.2;
     viewer.cameraLight.intensity = 0.9;
+    // Phones drop the 3D graphics context to save memory (often after the tab has been
+    // in the background); the model then renders black. Let it come back, then re-send
+    // the current skin.
+    canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); console.warn("3D context lost"); });
+    canvas.addEventListener("webglcontextrestored", () => { console.warn("3D context restored"); updatePreview(); });
     const stage = $("#stage");
     const fit = () => { viewer.setSize(stage.clientWidth, stage.clientHeight); };
     new ResizeObserver(fit).observe(stage);
@@ -1270,12 +1359,15 @@ function setModel(model) {
   changed();
 }
 
-function download() {
-  skinCanvas.toBlob((blob) => {
-    const a = el("a", { href: URL.createObjectURL(blob), download: "excalibur_skin.png" });
-    document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  }, "image/png");
+// The download is encoded straight from the composed pixels (js/png.js), not read back
+// from the canvas, so privacy browsers can't nudge its colours. Canvas only as fallback.
+let lastSkin = null;
+async function download() {
+  let blob = lastSkin ? await encodePNG(C.SKIN_W, C.SKIN_H, lastSkin).catch(() => null) : null;
+  if (!blob) blob = await new Promise((r) => skinCanvas.toBlob(r, "image/png"));
+  const a = el("a", { href: URL.createObjectURL(blob), download: "excalibur_skin.png" });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 // ← → cycle options, ↑ ↓ move between steps (unless typing in a field).
