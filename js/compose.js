@@ -315,3 +315,38 @@ export function hasVisiblePixels(rgba) {
   for (let o = 3; o < rgba.length; o += 4) if (rgba[o] !== 0) return true;
   return false;
 }
+
+// ---------- classic → slim arms ----------
+// Slim (3px) arms from a classic (4px) texture, so parts don't need a separate _slim
+// file. Matches Maffhew's hand-slimmed Steve: every 4-wide face (top, bottom, front,
+// back) loses its column on the outer side of the arm, and the faces behind it shift
+// left. The 4-wide side faces are kept whole. Applies to both the base and sleeve layers.
+const ARM_ORIGINS = [
+  { x: 40, y: 16, side: "right" }, { x: 40, y: 32, side: "right" },   // right arm, sleeve
+  { x: 32, y: 48, side: "left" }, { x: 48, y: 48, side: "left" },     // left arm, sleeve
+];
+export function classicToSlim(src) {
+  const out = new Uint8ClampedArray(src);
+  const px = (buf, x, y) => (y * SKIN_W + x) * 4;
+  const copy = (sx, sy, dx, dy) => { const s = px(src, sx, sy), d = px(out, dx, dy); for (let k = 0; k < 4; k++) out[d + k] = src[s + k]; };
+  const clear = (x, y) => { const d = px(out, x, y); out[d] = out[d + 1] = out[d + 2] = out[d + 3] = 0; };
+  for (const { x: ox, y: oy, side } of ARM_ORIGINS) {
+    const outerFirst = side === "right";            // right arm's outer edge is column 0
+    const keep = (drop) => [0, 1, 2, 3].filter((c) => c !== drop);
+    const dropTop = outerFirst ? 0 : 3, dropFront = outerFirst ? 0 : 3, dropBack = outerFirst ? 3 : 0;
+    for (let x = ox; x < ox + 16; x++) for (let y = oy; y < oy + 16; y++) clear(x, y);
+    for (let y = 0; y < 4; y++) {                      // top (classic 4-7 → 4-6), bottom (8-11 → 7-9)
+      keep(dropTop).forEach((c, i) => {
+        copy(ox + 4 + c, oy + y, ox + 4 + i, oy + y);
+        copy(ox + 8 + c, oy + y, ox + 7 + i, oy + y);
+      });
+    }
+    for (let y = 4; y < 16; y++) {
+      for (let c = 0; c < 4; c++) copy(ox + c, oy + y, ox + c, oy + y);          // outer/inner side, unchanged
+      keep(dropFront).forEach((c, i) => copy(ox + 4 + c, oy + y, ox + 4 + i, oy + y)); // front 4-7 → 4-6
+      for (let c = 0; c < 4; c++) copy(ox + 8 + c, oy + y, ox + 7 + c, oy + y);  // side 8-11 → 7-10
+      keep(dropBack).forEach((c, i) => copy(ox + 12 + c, oy + y, ox + 11 + i, oy + y)); // back 12-15 → 11-13
+    }
+  }
+  return out;
+}

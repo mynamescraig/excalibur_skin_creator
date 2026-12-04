@@ -65,14 +65,21 @@ function loadImageData(path) {
 // fetched fresh instead of coming out of the browser cache.
 const versioned = (path, v) => (v ? `${path}?v=${v}` : path);
 
+// On the slim model, a part with no _slim file of its own has its arms slimmed
+// automatically (C.classicToSlim). A hand-made _slim file always wins.
+const slimCache = new Map();
 async function partPixels(part) {
-  const im = await loadImageData(versioned(state.model === "slim" ? part.slim : part.classic, part.v));
+  const slim = state.model === "slim";
+  const own = slim && part.slim && part.slim !== part.classic;
+  const im = await loadImageData(versioned(own ? part.slim : part.classic, part.v));
   if (!im) return null;
   if (im.w !== C.SKIN_W || im.h !== C.SKIN_H) {
     console.warn(`${part.classic} is ${im.w}x${im.h}, expected 64x64 — skipped`);
     return null;
   }
-  return im.data;
+  if (!slim || own) return im.data;
+  if (!slimCache.has(im.data)) slimCache.set(im.data, C.classicToSlim(im.data));
+  return slimCache.get(im.data);
 }
 
 // A ref is either a specific palette { cat, id } or { follow: "<set>" }, which means
