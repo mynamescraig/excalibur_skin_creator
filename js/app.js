@@ -1,5 +1,6 @@
 import * as C from "./compose.js";
 import { createCheckOutAnimation } from "./animate.js";
+import { initPixelFx } from "./pixelfx.js";
 
 const STORAGE_KEY = "excalibur-skin-creator:v1";
 
@@ -1232,6 +1233,7 @@ async function init() {
   $("#btn-next").addEventListener("click", () => cycle(1));
   document.addEventListener("keydown", onKey);
 
+  initPixelFx();
   setupViewer();
   focusCamera(catByKey.get(state.active));
   setModel(state.model);
