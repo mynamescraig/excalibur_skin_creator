@@ -11,8 +11,8 @@
   "categories": [
     {"key": "body/body", "label": "Torso", "palettes": "skin", "required": true},
     {"key": "body/head", "label": "Head", "palettes": "skin", "required": true},
-    {"key": "body/arms", "label": "Arms", "palettes": "skin", "required": true},
-    {"key": "body/legs", "label": "Legs", "palettes": "skin", "required": true},
+    {"key": "body/arms", "label": "Arms", "palettes": "skin", "required": true, "limbSides": "arms"},
+    {"key": "body/legs", "label": "Legs", "palettes": "skin", "required": true, "limbSides": "legs"},
     {"key": "body/ears", "label": "Ears", "palettes": "skin"},
     {"key": "body/markings", "label": "Markings", "multi": true},
     {"key": "body/eyes", "label": "Eyes", "heterochromia": true, "sclera": true, "shade": true, "position": {"min": -1, "max": 2}},
