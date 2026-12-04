@@ -46,7 +46,9 @@ Every colour row also offers **Base** (`assets/palettes/base.png`, set under `"b
 
 Some palettes are used by several categories. Skin tones live in `assets/palettes/skin/`
 and are used by every category in `config.json` that has `"palettes": "skin"`
-(head, torso, arms, legs, ears).
+(head, torso, arms, legs, ears). Clothing colours live in `assets/palettes/clothing/` and
+are shared by Headwear, Tops, Outerwear, Gloves, Bottoms and Footwear (`"palettes": "clothing"`),
+so a new colour added there is offered on every garment. Accessories keep their own set.
 
 Sets marked `"linked": true` under `paletteSets` share **one** choice: picking a skin
 tone on any skin part applies it to all of them, so ears and head always match.

@@ -545,9 +545,17 @@ function restore() {
   for (const [set, ref] of Object.entries(saved.linked || {})) {
     if (findPalette(ref)) state.linked[set] = ref;
   }
+  // A palette that moved to another set (e.g. tops' colours into the shared Clothing
+  // set) keeps its id, so a saved pick is re-pointed rather than lost.
+  const rehome = (ref) => {
+    if (!ref || typeof ref !== "object" || ref.follow || findPalette(ref)) return ref;
+    const homes = Object.entries(paletteCats).filter(([, list]) => list.some((p) => p.id === ref.id));
+    return homes.length === 1 ? { cat: homes[0][0], id: ref.id } : ref;
+  };
   for (const [key, items] of Object.entries(saved.sel || {})) {
     const cat = catByKey.get(key);
     if (!cat || !Array.isArray(items)) continue;
+    for (const i of items) for (const k of ["pal", "pal2", "palL", "scleraPal", "scleraPal2"]) if (i[k]) i[k] = rehome(i[k]);
     const valid = items
       .filter((i) => findPart(cat, i.part))
       .map((i) => ({
