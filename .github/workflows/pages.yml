@@ -15,11 +15,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  # Build and upload in one job, deploy in a second. Deploying in the same
+  # job that uploaded sometimes fails with "No artifacts named github-pages
+  # were found", because the upload hasn't registered yet.
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -30,6 +30,9 @@ jobs:
       - name: Build manifest.json from the art folders
         run: python tools/build_manifest.py --keep-placeholders
 
+      - name: Check the manifest exists
+        run: test -s manifest.json && head -c 300 manifest.json
+
       - name: Stamp CSS/JS links so browsers don't mix old and new files
         run: python tools/stamp_version.py ${{ github.sha }}
 
@@ -39,5 +42,12 @@ jobs:
         with:
           path: .
 
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
