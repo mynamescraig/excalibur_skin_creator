@@ -1,0 +1,296 @@
+// Pure pixel logic: no DOM. Works in the browser and in Node (for tests).
+// All images are RGBA Uint8ClampedArrays, 64x64 unless stated.
+
+export const SKIN_W = 64;
+export const SKIN_H = 64;
+
+// The 8 grey levels artists draw with, darkest -> lightest.
+// Palette pixel 0 replaces tone 0, pixel 1 replaces tone 1, and so on.
+export const DEFAULT_TONES = [87, 111, 135, 159, 183, 207, 231, 255];
+
+// 256-entry lookup: grey value -> nearest tone index.
+export function buildToneLookup(tones = DEFAULT_TONES) {
+  const lut = new Uint8Array(256);
+  for (let v = 0; v < 256; v++) {
+    let best = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < tones.length; i++) {
+      const d = Math.abs(tones[i] - v);
+      if (d < bestDist) { bestDist = d; best = i; }
+    }
+    lut[v] = best;
+  }
+  return lut;
+}
+
+export function isGrey(r, g, b, tolerance = 2) {
+  return Math.abs(r - g) <= tolerance && Math.abs(g - b) <= tolerance && Math.abs(r - b) <= tolerance;
+}
+
+// Read a palette image: the first N non-transparent pixels, left->right, top->bottom.
+export function readPalette(rgba, width, height, count = 8) {
+  const colors = [];
+  for (let i = 0; i < width * height && colors.length < count; i++) {
+    const o = i * 4;
+    if (rgba[o + 3] === 0) continue;
+    colors.push([rgba[o], rgba[o + 1], rgba[o + 2]]);
+  }
+  return colors;
+}
+
+// Exact colours that always become another colour, regardless of palette.
+// Keys/values are "#rrggbb". Overridable via config.json "fixedColors".
+export const DEFAULT_FIXED_COLORS = { "#ff0000": "#ffffff" };
+
+const hexToRgb = (h) => {
+  const v = parseInt(h.replace("#", ""), 16);
+  return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+};
+
+// { "#ff0000": "#ffffff" } -> Map(0xff0000 => [255, 255, 255])
+export function buildFixedColors(obj = DEFAULT_FIXED_COLORS) {
+  const map = new Map();
+  for (const [from, to] of Object.entries(obj || {})) {
+    map.set(parseInt(from.replace("#", ""), 16), hexToRgb(to));
+  }
+  return map;
+}
+
+// Grey palette = the tones themselves (used when a part has no palette).
+export function greyPalette(tones = DEFAULT_TONES) {
+  return tones.map((t) => [t, t, t]);
+}
+
+// Swap each grey pixel for its palette colour. Fixed colours (e.g. #ff0000)
+// become their mapped colour. Any other coloured pixel is left untouched, so
+// artists can bake in fixed details.
+// key: { slots: Map(packed rgb -> slot), colors: [[r,g,b], ...] } — pixels drawn in a
+// key colour take that slot of key.colors instead (e.g. shadower blues -> skin tone).
+export function buildKey(keyColors) {
+  const slots = new Map();
+  keyColors.forEach(([r, g, b], i) => slots.set((r << 16) | (g << 8) | b, i));
+  return slots;
+}
+
+// Split a part into [pixels in key colours, everything else].
+export function splitByKey(src, slots) {
+  const keyed = new Uint8ClampedArray(src.length);
+  const rest = new Uint8ClampedArray(src);
+  for (let o = 0; o < src.length; o += 4) {
+    if (src[o + 3] && slots.has((src[o] << 16) | (src[o + 1] << 8) | src[o + 2])) {
+      for (let c = 0; c < 4; c++) { keyed[o + c] = src[o + c]; rest[o + c] = 0; }
+    }
+  }
+  return [keyed, rest];
+}
+
+// shift moves every grey up (+, lighter) or down (-, darker) that many palette slots.
+export function recolor(src, palette, lut, fixed = null, shift = 0, key = null) {
+  const out = new Uint8ClampedArray(src.length);
+  const last = palette.length - 1;
+  for (let o = 0; o < src.length; o += 4) {
+    const r = src[o], g = src[o + 1], b = src[o + 2], a = src[o + 3];
+    if (a === 0) continue;
+    const packed = (r << 16) | (g << 8) | b;
+    const mapped = fixed && fixed.get(packed);
+    const keySlot = key && key.colors.length ? key.slots.get(packed) : undefined;
+    if (mapped) {
+      out[o] = mapped[0]; out[o + 1] = mapped[1]; out[o + 2] = mapped[2];
+    } else if (keySlot !== undefined) {
+      const c = key.colors[Math.min(keySlot, key.colors.length - 1)];
+      out[o] = c[0]; out[o + 1] = c[1]; out[o + 2] = c[2];
+    } else if (last >= 0 && isGrey(r, g, b)) {
+      const slot = lut[Math.round((r + g + b) / 3)] + shift;
+      const c = palette[Math.max(0, Math.min(slot, last))];
+      out[o] = c[0]; out[o + 1] = c[1]; out[o + 2] = c[2];
+    } else {
+      out[o] = r; out[o + 1] = g; out[o + 2] = b;
+    }
+    out[o + 3] = a;
+  }
+  return out;
+}
+
+// Palette slots (0 = darkest) a part's grey pixels use, sorted. Fixed colours are skipped.
+export function usedSlots(src, lut, fixed = null) {
+  const seen = new Set();
+  for (let o = 0; o < src.length; o += 4) {
+    const r = src[o], g = src[o + 1], b = src[o + 2];
+    if (src[o + 3] === 0 || !isGrey(r, g, b)) continue;
+    if (fixed && fixed.get((r << 16) | (g << 8) | b)) continue;
+    seen.add(lut[Math.round((r + g + b) / 3)]);
+  }
+  return [...seen].sort((a, b) => a - b);
+}
+
+// How far a part may be shaded so at least two distinct tones always remain:
+// lighter stops when its darkest tone reaches the second-lightest slot, darker
+// stops when its lightest tone reaches the second-darkest slot.
+export function shadeRange(slots, slotCount) {
+  const last = slotCount - 1;
+  if (!slots.length) return { min: 0, max: 0 };
+  const lo = slots[0], hi = slots[slots.length - 1];
+  if (lo === hi) return { min: -lo, max: last - lo };   // one tone: any shade is fine
+  return { min: 1 - hi, max: last - 1 - lo };
+}
+
+// Front of the head and of the hat layer: [x, y, w, h].
+export const FACE_RECTS = [[8, 8, 8, 8], [40, 8, 8, 8]];
+
+// Move pixels inside each rect by dy rows (+ = down). Pixels pushed past the rect's
+// edge are dropped; everything outside the rects stays where it is.
+export function shiftWithinRects(src, dy, rects = FACE_RECTS) {
+  if (!dy) return src;
+  const out = new Uint8ClampedArray(src);
+  for (const [rx, ry, rw, rh] of rects) {
+    for (let y = ry; y < ry + rh; y++) {
+      for (let x = rx; x < rx + rw; x++) out.fill(0, (y * SKIN_W + x) * 4, (y * SKIN_W + x) * 4 + 4);
+    }
+    for (let y = ry; y < ry + rh; y++) {
+      const ty = y + dy;
+      if (ty < ry || ty >= ry + rh) continue;
+      for (let x = rx; x < rx + rw; x++) {
+        const s = (y * SKIN_W + x) * 4, d = (ty * SKIN_W + x) * 4;
+        for (let c = 0; c < 4; c++) out[d + c] = src[s + c];
+      }
+    }
+  }
+  return out;
+}
+
+// Split a part down the middle of each face rect: [viewer's left half = the character's
+// right eye, viewer's right half = the character's left eye]. Pixels outside the rects
+// stay with the first half.
+export function splitFaceHalves(src, rects = FACE_RECTS) {
+  const first = new Uint8ClampedArray(src);
+  const second = new Uint8ClampedArray(src.length);
+  for (const [rx, ry, rw, rh] of rects) {
+    const mid = rx + rw / 2;
+    for (let y = ry; y < ry + rh; y++) {
+      for (let x = mid; x < rx + rw; x++) {
+        const o = (y * SKIN_W + x) * 4;
+        for (let c = 0; c < 4; c++) { second[o + c] = src[o + c]; first[o + c] = 0; }
+      }
+    }
+  }
+  return [first, second];
+}
+
+// ---- Mirroring a whole skin left <-> right (as if seen in a mirror) ----
+// Each body part is a box (u, v = texture origin; w, h, d = width, height, depth).
+// Mirroring flips every face horizontally and swaps the left and right side faces;
+// paired limbs (right arm <-> left arm, right leg <-> left leg) swap boxes as well.
+function copyFace(src, out, sx, sy, dx, dy, w, h) {
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const s = ((sy + y) * SKIN_W + (sx + w - 1 - x)) * 4;   // read flipped
+      const d = ((dy + y) * SKIN_W + (dx + x)) * 4;
+      out[d] = src[s]; out[d + 1] = src[s + 1]; out[d + 2] = src[s + 2]; out[d + 3] = src[s + 3];
+    }
+  }
+}
+
+function mirrorBox(src, out, [su, sv], [du, dv], w, h, d) {
+  copyFace(src, out, su + d, sv, du + d, dv, w, d);                 // top
+  copyFace(src, out, su + d + w, sv, du + d + w, dv, w, d);         // bottom
+  copyFace(src, out, su, sv + d, du + d + w, dv + d, d, h);         // right side -> left side
+  copyFace(src, out, su + d + w, sv + d, du, dv + d, d, h);         // left side -> right side
+  copyFace(src, out, su + d, sv + d, du + d, dv + d, w, h);         // front
+  copyFace(src, out, su + 2 * d + w, sv + d, du + 2 * d + w, dv + d, w, h); // back
+}
+
+export function mirrorSkin(src, slim = false) {
+  const out = new Uint8ClampedArray(src.length);
+  const aw = slim ? 3 : 4;
+  // centred boxes mirror onto themselves
+  mirrorBox(src, out, [0, 0], [0, 0], 8, 8, 8);       // head
+  mirrorBox(src, out, [32, 0], [32, 0], 8, 8, 8);     // hat layer
+  mirrorBox(src, out, [16, 16], [16, 16], 8, 12, 4);  // body
+  mirrorBox(src, out, [16, 32], [16, 32], 8, 12, 4);  // jacket layer
+  // paired limbs swap sides: [right, left] for base and overlay layers
+  const pairs = [
+    [[40, 16], [32, 48], aw], [[40, 32], [48, 48], aw],   // arms, sleeves
+    [[0, 16], [16, 48], 4], [[0, 32], [0, 48], 4],        // legs, trouser layer
+  ];
+  for (const [a, b, w] of pairs) {
+    mirrorBox(src, out, a, b, w, 12, 4);
+    mirrorBox(src, out, b, a, w, 12, 4);
+  }
+  return out;
+}
+
+// Standard "source over" alpha compositing of src onto dst (in place).
+export function compositeOver(dst, src) {
+  for (let o = 0; o < dst.length; o += 4) {
+    const sa = src[o + 3];
+    if (sa === 0) continue;
+    if (sa === 255) {
+      dst[o] = src[o]; dst[o + 1] = src[o + 1]; dst[o + 2] = src[o + 2]; dst[o + 3] = 255;
+      continue;
+    }
+    const as = sa / 255;
+    const ad = dst[o + 3] / 255;
+    const ao = as + ad * (1 - as);
+    for (let c = 0; c < 3; c++) {
+      dst[o + c] = Math.round((src[o + c] * as + dst[o + c] * ad * (1 - as)) / ao);
+    }
+    dst[o + 3] = Math.round(ao * 255);
+  }
+  return dst;
+}
+
+// Layers: [{ pixels, palette }] in draw order (bottom first). Returns the final skin.
+export function composeSkin(layers, lut, fixed = null, key = null) {
+  const out = new Uint8ClampedArray(SKIN_W * SKIN_H * 4);
+  for (const layer of layers) {
+    compositeOver(out, recolor(layer.pixels, layer.palette, lut, layer.fixed || fixed, layer.shade || 0, key));
+  }
+  return out;
+}
+
+// ---- Flat front view (16x32) used for part thumbnails ----
+
+export const FRONT_W = 16;
+export const FRONT_H = 32;
+
+function frontRegions(slim) {
+  const aw = slim ? 3 : 4;
+  // [srcX, srcY, w, h, dstX, dstY]
+  return [
+    [8, 8, 8, 8, 4, 0],     // head
+    [20, 20, 8, 12, 4, 8],  // body
+    [44, 20, aw, 12, 4 - aw, 8],  // right arm (viewer's left)
+    [36, 52, aw, 12, 12, 8],      // left arm
+    [4, 20, 4, 12, 4, 20],  // right leg
+    [20, 52, 4, 12, 8, 20], // left leg
+    // overlay (second) layer
+    [40, 8, 8, 8, 4, 0],
+    [20, 36, 8, 12, 4, 8],
+    [44, 36, aw, 12, 4 - aw, 8],
+    [52, 52, aw, 12, 12, 8],
+    [4, 36, 4, 12, 4, 20],
+    [4, 52, 4, 12, 8, 20],
+  ];
+}
+
+export function frontView(skin, slim = false) {
+  const out = new Uint8ClampedArray(FRONT_W * FRONT_H * 4);
+  const tmp = new Uint8ClampedArray(out.length);
+  for (const [sx, sy, w, h, dx, dy] of frontRegions(slim)) {
+    tmp.fill(0);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const s = ((sy + y) * SKIN_W + (sx + x)) * 4;
+        const d = ((dy + y) * FRONT_W + (dx + x)) * 4;
+        tmp[d] = skin[s]; tmp[d + 1] = skin[s + 1]; tmp[d + 2] = skin[s + 2]; tmp[d + 3] = skin[s + 3];
+      }
+    }
+    compositeOver(out, tmp);
+  }
+  return out;
+}
+
+export function hasVisiblePixels(rgba) {
+  for (let o = 3; o < rgba.length; o += 4) if (rgba[o] !== 0) return true;
+  return false;
+}

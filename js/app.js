@@ -1,0 +1,1244 @@
+import * as C from "./compose.js";
+import { createCheckOutAnimation } from "./animate.js";
+
+const STORAGE_KEY = "excalibur-skin-creator:v1";
+
+// ---------- tiny DOM helpers ----------
+const $ = (sel, root = document) => root.querySelector(sel);
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") node.className = v;
+    else if (k === "on") for (const [ev, fn] of Object.entries(v)) node.addEventListener(ev, fn);
+    else if (k in node) node[k] = v;
+    else node.setAttribute(k, v);
+  }
+  for (const c of children.flat()) if (c != null) node.append(c);
+  return node;
+}
+const pretty = (s) => s.replace(/[_-]/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
+
+// ---------- data ----------
+let config, manifest, tones, lut, fixedColors;
+let shadowerSlots = null;      // shadower key colour -> skin palette slot
+let cats = [];                       // ordered categories: {key, label, group, multi, required, parts}
+const catByKey = new Map();
+let paletteCats = {};                // key -> [{id, name, file}]
+
+// ---------- state ----------
+// sel[catKey] = [{ part: partId, pal: {cat, id} | null }]
+const state = {
+  model: "classic",
+  view: "3d",
+  active: null,
+  sel: {},
+  focus: {},          // catKey -> partId being recoloured
+  morePalettes: false,
+  linked: {},         // paletteSet -> {cat, id} for linked sets (e.g. skin)
+  hover: null,        // { cat, part } being tried on while the pointer is over it
+  split: {},          // { shade: bool, position: bool } — per-eye sliders expanded
+  followPosition: true, // eyebrows move with the eyes
+};
+
+// ---------- loading ----------
+const imageCache = new Map();
+function loadImageData(path) {
+  if (!imageCache.has(path)) {
+    imageCache.set(path, (async () => {
+      // fetch + createImageBitmap rather than <img>.decode(): the latter stalls in
+      // background tabs, which would leave the builder stuck on "Loading…".
+      const res = await fetch(encodeURI(path));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const img = await createImageBitmap(await res.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+      const c = document.createElement("canvas");
+      c.width = img.width; c.height = img.height;
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0);
+      return { w: c.width, h: c.height, data: ctx.getImageData(0, 0, c.width, c.height).data };
+    })().catch((err) => { console.warn("Could not load image", path, err); return null; }));
+  }
+  return imageCache.get(path);
+}
+
+// Adds the file's last-modified stamp from the manifest, so an edited image is
+// fetched fresh instead of coming out of the browser cache.
+const versioned = (path, v) => (v ? `${path}?v=${v}` : path);
+
+async function partPixels(part) {
+  const im = await loadImageData(versioned(state.model === "slim" ? part.slim : part.classic, part.v));
+  if (!im) return null;
+  if (im.w !== C.SKIN_W || im.h !== C.SKIN_H) {
+    console.warn(`${part.classic} is ${im.w}x${im.h}, expected 64x64 — skipped`);
+    return null;
+  }
+  return im.data;
+}
+
+// A ref is either a specific palette { cat, id } or { follow: "<set>" }, which means
+// "whatever is currently chosen for that linked set" (e.g. a mouth matching the skin).
+function resolveRef(ref) {
+  if (!ref?.follow) return ref;
+  const set = ref.follow;
+  if (state.linked[set]) return state.linked[set];
+  const list = paletteCats[set];
+  return list && list.length ? { cat: set, id: list[0].id } : null;
+}
+
+function findPalette(ref) {
+  ref = resolveRef(ref);
+  if (!ref) return null;
+  return (paletteCats[ref.cat] || []).find((p) => p.id === ref.id) || null;
+}
+
+async function paletteColors(ref) {
+  return colorsOf(findPalette(ref));
+}
+
+// Colours of a palette entry from the manifest ({ file, v }).
+async function colorsOf(pal) {
+  if (!pal) return C.greyPalette(tones);
+  const im = await loadImageData(versioned(pal.file, pal.v));
+  if (!im) return C.greyPalette(tones);
+  return C.readPalette(im.data, im.w, im.h, tones.length);
+}
+
+// A category's palettes come from its own folder, or a shared set named in
+// config.json ("palettes": "skin" -> palettes/skin/).
+const paletteSet = (catKey) => catByKey.get(catKey)?.paletteKey ?? catKey;
+const isLinked = (catKey) => !!config.paletteSets?.[paletteSet(catKey)]?.linked;
+
+function defaultPalette(catKey) {
+  const follows = catByKey.get(catKey)?.follows;
+  if (follows) return { follow: follows };
+  const key = paletteSet(catKey);
+  const list = paletteCats[key];
+  return list && list.length ? { cat: key, id: list[0].id } : null;
+}
+
+// Palette a newly picked part in this category starts with.
+function startingPalette(catKey) {
+  if (isLinked(catKey)) return state.linked[paletteSet(catKey)] ?? defaultPalette(catKey);
+  return currentPalette(catKey);
+}
+
+// ---------- selection helpers ----------
+const findPart = (cat, id) => cat.parts.find((p) => p.id === id);
+const selOf = (catKey, sel = state.sel) => sel[catKey] || [];
+
+function focusedItem(catKey) {
+  const items = selOf(catKey);
+  return items.find((i) => i.part === state.focus[catKey]) || items[items.length - 1] || null;
+}
+
+function currentPalette(catKey) {
+  const item = focusedItem(catKey);
+  if (item) return item.pal;
+  return isLinked(catKey) ? startingPalette(catKey) : defaultPalette(catKey);
+}
+
+function cloneSel(sel = state.sel) {
+  const out = {};
+  for (const [k, v] of Object.entries(sel)) out[k] = v.map((i) => ({ ...i }));
+  return out;
+}
+
+// Selection as it would look if this part were picked (used for thumbnails).
+function selWith(cat, partId) {
+  const sel = cloneSel();
+  if (partId == null) { delete sel[cat.key]; return sel; }
+  const items = sel[cat.key] || [];
+  if (cat.multi) {
+    if (!items.some((i) => i.part === partId)) items.push({ part: partId, pal: startingPalette(cat.key) });
+    sel[cat.key] = items;
+  } else {
+    sel[cat.key] = [{ part: partId, pal: startingPalette(cat.key), shade: items[0]?.shade ?? 0, offset: items[0]?.offset ?? 0,
+      hetero: items[0]?.hetero ?? false, pal2: items[0]?.pal2, scleraOn: items[0]?.scleraOn, scleraPal: items[0]?.scleraPal, scleraPal2: items[0]?.scleraPal2, scleraShade: items[0]?.scleraShade, scleraShade2: items[0]?.scleraShade2,
+      shade2: items[0]?.shade2, offset2: items[0]?.offset2, mirrored: items[0]?.mirrored, sideSplit: items[0]?.sideSplit, part2: items[0]?.part2 }];
+  }
+  return sel;
+}
+
+// [right, left] vertical offsets of a category's part (e.g. where the eyes were moved to).
+function sideOffsets(sel, key) {
+  const cat = catByKey.get(key);
+  const item = selOf(key, sel)[0];
+  if (!cat || !item) return [0, 0];
+  const r = item.offset || 0;
+  const split = (cat.heterochromia && item.hetero) || item.sideSplit;
+  return [r, split ? (item.offset2 ?? r) : r];
+}
+
+async function composeSelection(sel) {
+  const jobs = [];
+  for (const cat of cats) {
+    for (const item of selOf(cat.key, sel)) {
+      const part = findPart(cat, item.part);
+      if (!part) continue;
+      const prep = (p) => partPixels(p).then((px) =>
+        (px && cat.mirror && item.mirrored ? C.mirrorSkin(px, state.model === "slim") : px));
+      const raw = prep(part);
+      // "sidePart": a different part on the left side (e.g. mismatched eyebrows)
+      const part2 = cat.sidePart && item.part2 ? findPart(cat, item.part2) : null;
+      const shift = (px, dy) => (px && dy ? C.shiftWithinRects(px, dy) : px);
+      const sclera = cat.sclera && item.scleraOn;
+      const fixed = sclera ? scleraFixed(item.scleraPal, item.scleraShade || 0) : null;
+      const perEye = cat.heterochromia && item.hetero;
+      // Vertical offset for each side (right = viewer's left half of the face).
+      let dyR = item.offset || 0;
+      let dyL = perEye || item.sideSplit ? (item.offset2 ?? item.offset ?? 0) : dyR;
+      if (cat.followsPosition && state.followPosition !== false) {
+        const [eR, eL] = sideOffsets(sel, cat.followsPosition);
+        dyR += eR; dyL += eL;
+      }
+      if (perEye || dyR !== dyL || part2) {
+        // One layer per side, each with its own position (and, with heterochromia,
+        // its own palette, shade and sclera; with sidePart, its own part).
+        const halves = part2
+          ? Promise.all([raw, prep(part2)]).then(([a, b]) => [
+            a ? C.splitFaceHalves(a)[0] : null, b ? C.splitFaceHalves(b)[1] : null])
+          : raw.then((px) => (px ? C.splitFaceHalves(px) : [null, null]));
+        const pal2 = perEye ? pal2Of(item) : item.pal;
+        const shade2 = perEye ? (item.shade2 ?? item.shade ?? 0) : (item.shade || 0);
+        const fixed2 = sclera && perEye ? scleraFixed(sclera2Of(item), item.scleraShade2 ?? item.scleraShade ?? 0) : fixed;
+        jobs.push(Promise.all([cat, halves.then((h) => shift(h[0], dyR)), paletteColors(item.pal), item.shade || 0, fixed]));
+        jobs.push(Promise.all([cat, halves.then((h) => shift(h[1], dyL)), paletteColors(pal2), shade2, fixed2]));
+      } else {
+        jobs.push(Promise.all([cat, raw.then((px) => shift(px, dyR)), paletteColors(item.pal), item.shade || 0, fixed]));
+      }
+    }
+  }
+  const byCat = new Map();   // catKey -> layers drawn at that category's place
+  const under = new Map();   // catKey -> shadow layers drawn just beneath that category
+  for (const [cat, pixels, palette, shade, fixed] of await Promise.all(jobs)) {
+    if (!pixels) continue;
+    let main = pixels;
+    // "shadowUnder": this part's shadower pixels go beneath another category (e.g.
+    // eyebrow shadows under the eyes) while the rest stays at its own place.
+    if (cat.shadowUnder && shadowerSlots) {
+      const [shadow, rest] = C.splitByKey(pixels, shadowerSlots);
+      if (!under.has(cat.shadowUnder)) under.set(cat.shadowUnder, []);
+      under.get(cat.shadowUnder).push({ pixels: shadow, palette, shade, fixed });
+      main = rest;
+    }
+    if (!byCat.has(cat.key)) byCat.set(cat.key, []);
+    byCat.get(cat.key).push({ pixels: main, palette, shade, fixed });
+  }
+  // Fallback layers: e.g. underwear whenever nothing is picked under Bottoms.
+  for (const fb of config.fallbacks || []) {
+    if (selOf(fb.unless, sel).length || !catByKey.has(fb.unless)) continue;
+    const im = await loadImageData(fb.file);
+    if (!im) continue;
+    if (!byCat.has(fb.unless)) byCat.set(fb.unless, []);
+    byCat.get(fb.unless).push({ pixels: im.data, palette: C.greyPalette(tones), shade: 0 });
+  }
+  const layers = [];
+  for (const cat of cats) {
+    layers.push(...(under.get(cat.key) || []), ...(byCat.get(cat.key) || []));
+  }
+  // Shadower pixels in any part become the character's current skin tone, slot for slot.
+  const key = shadowerSlots
+    ? { slots: shadowerSlots, colors: await paletteColors({ follow: config.shadower.follows }) }
+    : null;
+  return C.composeSkin(layers, lut, fixedColors, key);
+}
+
+// ---------- actions ----------
+function pickPart(cat, partId) {
+  const items = selOf(cat.key);
+  if (partId == null) {
+    if (!cat.required) { delete state.sel[cat.key]; delete state.focus[cat.key]; }
+  } else if (cat.multi) {
+    const existing = items.find((i) => i.part === partId);
+    if (!existing) {
+      state.sel[cat.key] = [...items, { part: partId, pal: startingPalette(cat.key) }];
+      state.focus[cat.key] = partId;
+      pendingReaction = cat.key;
+    } else if (state.focus[cat.key] === partId) {
+      state.sel[cat.key] = items.filter((i) => i !== existing);
+      if (!state.sel[cat.key].length) delete state.sel[cat.key];
+      state.focus[cat.key] = state.sel[cat.key]?.at(-1)?.part;
+    } else {
+      state.focus[cat.key] = partId;
+    }
+  } else {
+    if (items[0]?.part === partId && !cat.required) {
+      delete state.sel[cat.key];
+      delete state.focus[cat.key];
+    } else {
+      if (items[0]?.part !== partId) pendingReaction = cat.key;
+      state.sel[cat.key] = [{ part: partId, pal: items[0]?.pal ?? startingPalette(cat.key), shade: items[0]?.shade ?? 0, offset: items[0]?.offset ?? 0,
+        hetero: items[0]?.hetero ?? false, pal2: items[0]?.pal2, scleraOn: items[0]?.scleraOn, scleraPal: items[0]?.scleraPal, scleraPal2: items[0]?.scleraPal2, scleraShade: items[0]?.scleraShade, scleraShade2: items[0]?.scleraShade2,
+      shade2: items[0]?.shade2, offset2: items[0]?.offset2, mirrored: items[0]?.mirrored, sideSplit: items[0]?.sideSplit, part2: items[0]?.part2 }];
+      state.focus[cat.key] = partId;
+    }
+  }
+  changed();
+}
+
+function pickPalette(ref) {
+  const item = focusedItem(state.active);
+  if (!item) return;
+  if (isLinked(state.active)) {
+    const set = paletteSet(state.active);
+    state.linked[set] = ref;
+    for (const c of cats) {
+      if (paletteSet(c.key) === set) for (const i of selOf(c.key)) i.pal = ref;
+    }
+  } else {
+    item.pal = ref;
+  }
+  changed();
+}
+
+function ensureRequired() {
+  for (const cat of cats) {
+    if (cat.required && cat.parts.length && !selOf(cat.key).length) {
+      state.sel[cat.key] = [{ part: cat.parts[0].id, pal: startingPalette(cat.key) }];
+    }
+  }
+}
+
+// Chance each category gets something in a curated (not "true") randomise.
+// Override per category in config.json with "randomChance": 0..1.
+const CURATED_CHANCE = {
+  eyes: 1, eyebrows: 1, mouths: 1, ears: 0.6, hair: 0.92, facial_hair: 0.35,
+  tops: 0.9, bottoms: 0.9, footwear: 0.85, outerwear: 0.35, gloves: 0.25, headwear: 0.3,
+  markings: 0.25, accessories: 0.25,
+};
+
+function randomise() {
+  const rand = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  const randInt = (lo, hi) => lo + Math.floor(Math.random() * (hi - lo + 1));
+  const wild = !!$("#true-random")?.checked;
+  state.sel = {}; state.focus = {}; state.linked = {};
+  pendingReaction = "*";
+  const shared = {};   // curated: one pick per shared palette set (e.g. hair colour for hair + brows)
+  const allRefs = Object.entries(paletteCats).flatMap(([k, list]) => list.map((p) => ({ cat: k, id: p.id })));
+
+  for (const cat of cats) {
+    if (!cat.parts.length) continue;
+    const set = paletteSet(cat.key);
+    const pals = paletteCats[set] || [];
+    const ownPick = () => (pals.length ? { cat: set, id: rand(pals).id } : null);
+    const name = cat.key.split("/").at(-1);
+
+    if (!wild) {
+      // ---- curated: believable, ready-to-use characters ----
+      const chance = cat.required ? 1 : (catConfig(cat.key).randomChance ?? CURATED_CHANCE[name] ?? 0.5);
+      if (Math.random() >= chance) continue;
+      let pal = shared[set] ??= ownPick();             // same colour across a shared set
+      if (isLinked(cat.key)) pal = state.linked[set] ??= pal;
+      if (cat.follows) pal = { follow: cat.follows };
+      // multi categories (markings, accessories) get at most one item
+      state.sel[cat.key] = [{ part: rand(cat.parts).id, pal, shade: 0, offset: 0 }];
+      continue;
+    }
+
+    // ---- true random: anything goes ----
+    if (!cat.required && Math.random() < 0.3) continue;
+    const anyPick = () => (Math.random() < 0.6 ? ownPick() : rand(allRefs));
+    const count = cat.multi ? randInt(1, Math.min(3, cat.parts.length)) : 1;
+    const parts = [...cat.parts].sort(() => Math.random() - 0.5).slice(0, count);
+    state.sel[cat.key] = parts.map((p) => {
+      let pal = anyPick();
+      if (isLinked(cat.key)) pal = state.linked[set] ??= pal;
+      if (cat.follows && Math.random() < 0.5) pal = { follow: cat.follows };
+      const item = { part: p.id, pal };
+      if (cat.shade) item.shade = randInt(-3, 3);
+      if (cat.position) item.offset = randInt(cat.position.min, cat.position.max);
+      if (cat.mirror) item.mirrored = Math.random() < 0.5;
+      if (cat.heterochromia && Math.random() < 0.4) {
+        item.hetero = true; item.pal2 = anyPick();
+        if (cat.shade) item.shade2 = randInt(-3, 3);
+      }
+      if (cat.sclera && Math.random() < 0.3) {
+        item.scleraOn = true; item.scleraPal = anyPick(); item.scleraShade = randInt(-4, 4);
+        if (item.hetero && Math.random() < 0.5) { item.scleraPal2 = anyPick(); item.scleraShade2 = randInt(-4, 4); }
+      }
+      return item;
+    });
+  }
+  changed();
+}
+
+// The raw config.json entry for a category (for options not copied onto cat).
+function catConfig(key) {
+  return (config.categories || []).find((c) => c.key === key) || {};
+}
+
+function reset() {
+  state.sel = {}; state.focus = {}; state.linked = {};
+  ensureRequired();
+  changed();
+}
+
+// ---------- persistence ----------
+function save() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ model: state.model, sel: state.sel, active: state.active, linked: state.linked, followPosition: state.followPosition }));
+  } catch { /* storage unavailable: ignore */ }
+}
+
+function restore() {
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null"); } catch { saved = null; }
+  if (!saved) return;
+  if (saved.model === "slim" || saved.model === "classic") state.model = saved.model;
+  if (saved.followPosition === false) state.followPosition = false;
+  if (catByKey.has(saved.active)) state.active = saved.active;
+  for (const [set, ref] of Object.entries(saved.linked || {})) {
+    if (findPalette(ref)) state.linked[set] = ref;
+  }
+  for (const [key, items] of Object.entries(saved.sel || {})) {
+    const cat = catByKey.get(key);
+    if (!cat || !Array.isArray(items)) continue;
+    const valid = items
+      .filter((i) => findPart(cat, i.part))
+      .map((i) => ({
+        part: i.part,
+        pal: findPalette(i.pal) ? i.pal : defaultPalette(key),
+        shade: Number.isInteger(i.shade) ? Math.max(-7, Math.min(7, i.shade)) : 0,
+        offset: Number.isInteger(i.offset) && cat.position
+          ? Math.max(cat.position.min, Math.min(cat.position.max, i.offset)) : 0,
+        hetero: !!(cat.heterochromia && i.hetero),
+        pal2: i.pal2 === null ? null : i.pal2 && findPalette(i.pal2) ? i.pal2 : undefined,
+        scleraOn: !!(cat.sclera && i.scleraOn),
+        mirrored: !!(cat.mirror && i.mirrored),
+        sideSplit: !!(cat.sideSplit && i.sideSplit),
+        part2: cat.sidePart && i.part2 && findPart(cat, i.part2) ? i.part2 : undefined,
+        scleraPal: i.scleraPal === null ? null : i.scleraPal && findPalette(i.scleraPal) ? i.scleraPal : undefined,
+        scleraShade: Number.isInteger(i.scleraShade) ? Math.max(-7, Math.min(7, i.scleraShade)) : 0,
+        scleraShade2: Number.isInteger(i.scleraShade2) ? Math.max(-7, Math.min(7, i.scleraShade2)) : undefined,
+        scleraPal2: i.scleraPal2 === null ? null : i.scleraPal2 && findPalette(i.scleraPal2) ? i.scleraPal2 : undefined,
+        shade2: Number.isInteger(i.shade2) ? Math.max(-7, Math.min(7, i.shade2)) : undefined,
+        offset2: Number.isInteger(i.offset2) && cat.position
+          ? Math.max(cat.position.min, Math.min(cat.position.max, i.offset2)) : undefined,
+      }));
+    if (valid.length) state.sel[key] = cat.multi ? valid : valid.slice(0, 1);
+  }
+}
+
+// ---------- rendering ----------
+function changed() {
+  save();
+  renderCategories();
+  renderParts();
+  renderPalettes();
+  updatePreview();
+}
+
+function selectCategory(key) {
+  if (!catByKey.has(key)) return;
+  state.active = key;
+  state.morePalettes = false;
+  state.morePalettes2 = false;
+  state.morePalettes3 = false;
+  state.morePalettes4 = false;
+  state.hover = null;
+  focusCamera(catByKey.get(key));
+  changed();
+}
+
+function renderCategories() {
+  const nav = $("#categories");
+  nav.replaceChildren();
+  let lastGroup = null;
+  for (const cat of menuOrder()) {
+    if (cat.group !== lastGroup) {
+      nav.append(el("div", { class: "rail-group" }, cat.groupLabel));
+      lastGroup = cat.group;
+    }
+    const names = selOf(cat.key).map((i) => findPart(cat, i.part)?.name).filter(Boolean);
+    const sub = !cat.parts.length ? "Nothing here yet" : names.length ? names.join(", ") : "None";
+    nav.append(el("button", {
+      type: "button",
+      class: "rail-item" + (cat.key === state.active ? " active" : "")
+        + (cat.parts.length ? "" : " empty") + (names.length ? " filled" : ""),
+      "aria-current": cat.key === state.active ? "step" : "false",
+      on: { click: () => selectCategory(cat.key) },
+    },
+      el("span", { class: "gem", "aria-hidden": "true" }),
+      el("span", { class: "rail-name" }, cat.label),
+      el("span", { class: "rail-sel" }, sub)));
+  }
+}
+
+// Options in order for the ‹ › cycler: "None" first when the category allows it.
+function optionsFor(cat) {
+  return [...(cat.required ? [] : [null]), ...cat.parts.map((p) => p.id)];
+}
+
+function cycle(dir) {
+  const cat = catByKey.get(state.active);
+  if (!cat || cat.multi || !cat.parts.length) return;
+  const opts = optionsFor(cat);
+  const cur = selOf(cat.key)[0]?.part ?? null;
+  const i = opts.indexOf(cur);
+  const next = opts[(i + dir + opts.length) % opts.length];
+  if (next === cur) return;
+  if (next == null) pickPart(cat, null);
+  else pickPart(cat, next);
+}
+
+function showCurrentName(cat, previewId) {
+  const nameEl = $("#current-name");
+  const items = selOf(cat.key);
+  if (previewId !== undefined) {
+    nameEl.textContent = previewId == null ? "None" : findPart(cat, previewId)?.name ?? "";
+    nameEl.classList.add("previewing");
+    return;
+  }
+  nameEl.classList.remove("previewing");
+  if (cat.multi) {
+    nameEl.textContent = items.length ? `${items.length} chosen` : "None chosen";
+  } else {
+    nameEl.textContent = items.length ? findPart(cat, items[0].part)?.name ?? "" : "None";
+  }
+}
+
+let thumbToken = 0;
+function renderParts() {
+  const cat = catByKey.get(state.active);
+  const grid = $("#parts");
+  grid.replaceChildren();
+  if (!cat) return;
+
+  $("#cat-title").textContent = cat.label;
+  const cycler = $("#cycler");
+  cycler.hidden = !cat.parts.length;
+  $("#btn-prev").hidden = $("#btn-next").hidden = !!cat.multi;
+  showCurrentName(cat);
+  $("#cat-hint").textContent = cat.multi
+    ? "Choose as many as you like. Select a chosen one to recolour it, select it again to remove it."
+    : "";
+  $("#cat-hint").hidden = !cat.multi;
+
+  if (!cat.parts.length) {
+    grid.append(el("div", { class: "empty-note" },
+      "No parts yet. Add PNGs to ", el("code", {}, `${config.paths?.parts ?? "skin_parts"}/${cat.key}/`), "."));
+    return;
+  }
+
+  const token = ++thumbToken;
+  const items = selOf(cat.key);
+  const focused = focusedItem(cat.key);
+  const crop = CROPS[focusName(cat)] || CROPS.full;
+
+  const makeTile = (partId, label) => {
+    const selected = partId == null ? items.length === 0 : items.some((i) => i.part === partId);
+    const isFocus = cat.multi && partId != null && focused?.part === partId;
+    const tile = el("button", {
+      type: "button",
+      class: "tile" + (selected ? " selected" : "") + (isFocus ? " focused" : ""),
+      title: label,
+      "aria-label": label,
+      "aria-pressed": String(selected),
+      on: {
+        click: () => pickPart(cat, partId),
+        pointerenter: (e) => { if (e.pointerType === "mouse") hoverPart(cat, partId); },
+        pointerleave: (e) => { if (e.pointerType === "mouse") hoverPart(cat, undefined); },
+      },
+    });
+    if (partId == null) {
+      tile.append(el("span", { class: "none-mark", "aria-hidden": "true" }, "∅"));
+    } else {
+      const cv = el("canvas", { width: crop.w, height: crop.h });
+      tile.append(cv);
+      composeSelection(thumbSelection(cat, partId)).then((skin) => {
+        if (token !== thumbToken) return;
+        const front = C.frontView(skin, state.model === "slim");
+        const full = new ImageData(front, C.FRONT_W, C.FRONT_H);
+        cv.getContext("2d").putImageData(full, -crop.x, -crop.y, crop.x, crop.y, crop.w, crop.h);
+      });
+    }
+    return tile;
+  };
+
+  if (!cat.required) grid.append(makeTile(null, "None"));
+  for (const part of cat.parts) grid.append(makeTile(part.id, part.name));
+}
+
+// What a thumbnail shows: the character with this part swapped in. For body parts,
+// leave out clothing so it doesn't hide the very thing being picked.
+function thumbSelection(cat, partId) {
+  const sel = selWith(cat, partId);
+  if (cat.group !== "body") return sel;
+  for (const key of Object.keys(sel)) {
+    if (catByKey.get(key)?.group !== "body") delete sel[key];
+  }
+  return sel;
+}
+
+// Hovering a portrait tries it on without committing (undefined = stop previewing).
+function hoverPart(cat, partId) {
+  state.hover = partId === undefined ? null : { cat: cat.key, part: partId };
+  showCurrentName(cat, partId === undefined ? undefined : partId);
+  updatePreview();
+}
+
+// Plain average of a palette's colours, shown on its gem.
+// Order each palette list by its average colour: greys first, then around the colour
+// wheel in 12 hue steps (red, orange, yellow ... purple), darkest to lightest within a step.
+async function sortPalettesByColour() {
+  const keyOf = ([r, g, b]) => {
+    r /= 255; g /= 255; b /= 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+    const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+    if (sat < 0.12 || l < 0.1 || l > 0.93) return [-1, l];   // greys, near-black, near-white
+    let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h = (h * 60 + 360) % 360;
+    return [Math.floor(((h + 15) % 360) / 30), l];   // 12 buckets, red centred on 0
+  };
+  await Promise.all(Object.values(paletteCats).map(async (list) => {
+    const keys = new Map(await Promise.all(list.map(async (p) => [p.id, keyOf(averageColor(await colorsOf(p)))])));
+    list.sort((a, b) => {
+      const [ha, la] = keys.get(a.id), [hb, lb] = keys.get(b.id);
+      return ha - hb || la - lb || a.name.localeCompare(b.name);
+    });
+  }));
+}
+
+function averageColor(colors) {
+  if (!colors.length) return [128, 128, 128];
+  const sum = [0, 0, 0];
+  for (const col of colors) for (let k = 0; k < 3; k++) sum[k] += col[k];
+  return sum.map((v) => Math.round(v / colors.length));
+}
+
+const sameRef = (a, b) => (a?.follow ?? null) === (b?.follow ?? null)
+  && (a?.cat ?? null) === (b?.cat ?? null) && (a?.id ?? null) === (b?.id ?? null);
+
+function gem(ref, name, activeRef, nameEl, onPick = pickPalette) {
+  const btn = el("button", {
+    type: "button",
+    class: "gem-btn" + (sameRef(ref, activeRef) ? " active" : ""),
+    title: name,
+    "aria-label": name,
+    "aria-pressed": String(sameRef(ref, activeRef)),
+    on: {
+      click: () => onPick(ref),
+      pointerenter: () => { nameEl.textContent = name; nameEl.classList.add("previewing"); },
+      pointerleave: () => { nameEl.textContent = nameEl.dataset.current; nameEl.classList.remove("previewing"); },
+    },
+  });
+  paletteColors(ref).then((colors) => {
+    const [r, g, b] = averageColor(colors);
+    btn.style.backgroundColor = `rgb(${r},${g},${b})`;
+  });
+  return btn;
+}
+
+// The left eye's palette: undefined = same as the right eye, null = unpainted.
+// Fixed-colour map with the eye whites (sclera key) set to a palette's average colour.
+async function scleraFixed(ref, shade = 0) {
+  const colors = await paletteColors(ref);
+  const avg = averageColor(colors);
+  const end = shade < 0 ? colors[0] : colors[colors.length - 1];
+  const t = Math.min(1, Math.abs(shade) / MAX_SHADE);
+  const [r, g, b] = end ? avg.map((v, i) => Math.round(v + (end[i] - v) * t)) : avg;
+  const hex = "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("");
+  return C.buildFixedColors({ ...(config.fixedColors ?? C.DEFAULT_FIXED_COLORS), [config.sclera?.key ?? "#ff0000"]: hex });
+}
+
+// The left eye's sclera: undefined = same as the right, null = unpainted.
+const sclera2Of = (item) => (item.scleraPal2 === undefined ? item.scleraPal : item.scleraPal2);
+
+const pal2Of = (item) => (item.pal2 === undefined ? item.pal : item.pal2);
+
+// "Different brow on each side": the main grid then picks the right side and a second
+// grid here picks the left side.
+function sidePartControl(cat, item) {
+  const wrap = el("div", { class: "side-part" });
+  const box = el("input", {
+    type: "checkbox", id: "side-part-tick", checked: item.part2 !== undefined,
+    on: { change: () => { item.part2 = box.checked ? item.part : undefined; changed(); } },
+  });
+  wrap.append(el("div", { class: "hetero" }, el("label", { class: "hetero-label", for: "side-part-tick" }, box,
+    el("span", {}, `Different ${cat.label.toLowerCase().replace(/s$/, "")} on each side`))));
+  if (item.part2 === undefined) return wrap;
+
+  const crop = CROPS[focusName(cat)] || CROPS.full;
+  wrap.append(el("div", { class: "palettes-head hetero-head" },
+    el("h3", {}, "Left side"), el("span", { class: "palette-name" }, findPart(cat, item.part2)?.name ?? "")));
+  const grid = el("div", { class: "parts-grid side-grid" });
+  const token = thumbToken;
+  for (const p of cat.parts) {
+    const cv = el("canvas", { width: crop.w, height: crop.h });
+    grid.append(el("button", {
+      type: "button", class: "tile" + (p.id === item.part2 ? " selected" : ""), title: p.name, "aria-label": `Left side: ${p.name}`,
+      "aria-pressed": String(p.id === item.part2),
+      on: { click: () => { item.part2 = p.id; pendingReaction = cat.key; changed(); } },
+    }, cv));
+    const sel = cloneSel();
+    for (const key of Object.keys(sel)) if (catByKey.get(key)?.group !== "body") delete sel[key];
+    sel[cat.key][0].part2 = p.id;
+    composeSelection(sel).then((skin) => {
+      if (token !== thumbToken) return;
+      const front = C.frontView(skin, state.model === "slim");
+      cv.getContext("2d").putImageData(new ImageData(front, C.FRONT_W, C.FRONT_H), -crop.x, -crop.y, crop.x, crop.y, crop.w, crop.h);
+    });
+  }
+  wrap.append(grid);
+  return wrap;
+}
+
+// Mirror: flips the part left <-> right around the character.
+function mirrorControl(item) {
+  const box = el("input", {
+    type: "checkbox", id: "mirror-tick", checked: !!item.mirrored,
+    on: { change: () => { item.mirrored = box.checked; changed(); } },
+  });
+  return el("div", { class: "hetero" },
+    el("label", { class: "hetero-label", for: "mirror-tick" }, box, el("span", {}, "Mirror")));
+}
+
+// Heterochromia: a tick box, and when ticked a second row of colours for the other eye.
+function heteroControl(cat, item, own, ownKey) {
+  const wrap = el("div", { class: "hetero" });
+  const box = el("input", {
+    type: "checkbox", checked: !!item.hetero, id: "hetero-tick",
+    on: {
+      change: () => {
+        item.hetero = box.checked;
+        if (item.hetero && !item.pal2) {
+          // start the other eye on the next palette along, so the difference shows at once
+          const i = own.findIndex((p) => p.id === item.pal?.id);
+          const next = own[(i + 1) % own.length];
+          item.pal2 = next ? { cat: ownKey, id: next.id } : item.pal;
+        }
+        changed();
+      },
+    },
+  });
+  wrap.append(el("label", { class: "hetero-label", for: "hetero-tick" }, box, el("span", {}, "Heterochromia")));
+  if (item.hetero) {
+    const current = paletteLabel(pal2Of(item));
+    const nameEl = el("span", { class: "palette-name", "data-current": current }, current);
+    const pick2 = (ref) => { item.pal2 = ref; changed(); };
+    wrap.append(el("div", { class: "palettes-head hetero-head" }, el("h3", {}, "Left eye"), nameEl));
+    const row = el("div", { class: "gem-row" });
+    for (const p of own) row.append(gem({ cat: ownKey, id: p.id }, p.name, pal2Of(item), nameEl, pick2));
+    wrap.append(row);
+    wrap.append(moreColours(ownKey, pal2Of(item), nameEl, pick2, "morePalettes2"));
+  }
+  return wrap;
+}
+
+// "Colour sclera": a tick, and when ticked a third colour section for the eye whites.
+// The whites take the chosen palette's average colour (what its gem shows).
+function scleraControl(cat, item, own, ownKey) {
+  const wrap = el("div", { class: "hetero sclera" });
+  const box = el("input", {
+    type: "checkbox", id: "sclera-tick", checked: !!item.scleraOn,
+    on: {
+      change: async () => {
+        item.scleraOn = box.checked;
+        if (item.scleraOn && item.scleraPal === undefined && own.length) {
+          // start on the lightest palette, the closest to plain white
+          const light = await Promise.all(own.map(async (p) => {
+            const [r, g, b] = averageColor(await colorsOf(p));
+            return [0.2126 * r + 0.7152 * g + 0.0722 * b, p];
+          }));
+          light.sort((a, b) => b[0] - a[0]);
+          item.scleraPal = { cat: ownKey, id: light[0][1].id };
+        }
+        changed();
+      },
+    },
+  });
+  wrap.append(el("label", { class: "hetero-label", for: "sclera-tick" }, box, el("span", {}, "Colour sclera")));
+  if (!item.scleraOn) return wrap;
+
+  const perEye = cat.heterochromia && item.hetero;
+  const split = perEye && state.split.sclera;
+  const section = (title, activeRef, onPick, flagKey, toggle) => {
+    const current = paletteLabel(activeRef);
+    const nameEl = el("span", { class: "palette-name", "data-current": current }, current);
+    const h3 = el("h3", {}, title);
+    if (toggle) h3.append(toggle);
+    wrap.append(el("div", { class: "palettes-head hetero-head" }, h3, nameEl));
+    const row = el("div", { class: "gem-row" });
+    for (const p of own) row.append(gem({ cat: ownKey, id: p.id }, p.name, activeRef, nameEl, onPick));
+    wrap.append(row);
+    wrap.append(moreColours(ownKey, activeRef, nameEl, onPick, flagKey));
+  };
+  const toggle = perEye ? el("button", {
+    type: "button", class: "split-toggle", "aria-expanded": String(!!split),
+    title: split ? "One colour for both scleras" : "Colour each sclera separately",
+    on: { click: () => { state.split.sclera = !split; renderPalettes(); } },
+  }, split ? "▴" : "▾") : null;
+
+  if (split) {
+    section("Right sclera", item.scleraPal, (ref) => { item.scleraPal = ref; changed(); }, "morePalettes3", toggle);
+    section("Left sclera", sclera2Of(item), (ref) => { item.scleraPal2 = ref; changed(); }, "morePalettes4");
+  } else {
+    // one choice for both whites
+    section("Sclera", item.scleraPal, (ref) => { item.scleraPal = ref; item.scleraPal2 = undefined; changed(); }, "morePalettes3", toggle);
+  }
+  wrap.append(adjustControl({
+    title: "Sclera shade", ends: ["Darker", "Lighter"], text: scleraShadeText,
+    keys: ["scleraShade", "scleraShade2"], cat, item, min: -MAX_SHADE, max: MAX_SHADE, splitKey: "sclera",
+  }));
+  return wrap;
+}
+
+const MAX_SHADE = 7;
+const scleraShadeText = (v) => (v === 0 ? "Palette average" : v < 0 ? `Darker ${-v}` : `Lighter ${v}`);
+const shadeText = (v) => (v === 0 ? "As drawn" : v < 0 ? `Darker ${-v}` : `Lighter ${v}`);
+
+// Slides the part along its palette: lighter or darker shades of the same colours.
+function shadeControl(cat, item) {
+  const ctl = adjustControl({
+    title: "Shade", ends: ["Darker", "Lighter"], text: shadeText,
+    keys: ["shade", "shade2"], cat, item, min: -MAX_SHADE, max: MAX_SHADE, splitKey: "shade",
+  });
+  // Limit the range to what this part can take before collapsing to one tone.
+  const part = findPart(cat, item.part);
+  if (part) partPixels(part).then((pixels) => {
+    if (!pixels || !ctl.isConnected) return;
+    const range = C.shadeRange(C.usedSlots(pixels, lut, fixedColors), tones.length);
+    ctl.setRange(range.min, range.max);
+  });
+  return ctl;
+}
+
+const positionText = (v) => (v === 0 ? "As drawn" : v < 0 ? `Up ${-v}` : `Down ${v}`);
+
+// Nudges the part up or down inside the face (e.g. eye height).
+function positionControl(cat, item) {
+  const wrap = el("div", {});
+  if (cat.sideSplit) {
+    // e.g. eyebrows: a tick to move each side on its own (expressions)
+    const box = el("input", {
+      type: "checkbox", id: "side-split-tick", checked: !!item.sideSplit,
+      on: { change: () => { item.sideSplit = box.checked; if (!box.checked) item.offset2 = item.offset; changed(); } },
+    });
+    wrap.append(el("div", { class: "hetero" },
+      el("label", { class: "hetero-label", for: "side-split-tick" }, box, el("span", {}, "Move each brow separately"))));
+  }
+  wrap.append(adjustControl({
+    title: "Position", ends: ["Up", "Down"], text: positionText,
+    keys: ["offset", "offset2"], cat, item, min: cat.position.min, max: cat.position.max, splitKey: "position",
+    forceSplit: cat.sideSplit ? !!item.sideSplit : undefined,
+    sideLabels: cat.sideSplit ? ["Right brow", "Left brow"] : undefined,
+  }));
+  if (cat.followsPosition || cats.some((c) => c.followsPosition === cat.key)) wrap.append(followControl(cat));
+  return wrap;
+}
+
+// "Eyebrows move with eyes": shown on both the eyes and the eyebrows panels.
+function followControl(cat) {
+  const follower = cat.followsPosition ? cat : cats.find((c) => c.followsPosition === cat.key);
+  const leader = catByKey.get(follower.followsPosition);
+  const box = el("input", {
+    type: "checkbox", id: "follow-tick", checked: state.followPosition !== false,
+    on: { change: () => { state.followPosition = box.checked; changed(); } },
+  });
+  return el("div", { class: "hetero" },
+    el("label", { class: "hetero-label", for: "follow-tick" }, box,
+      el("span", {}, `${follower.label} move with ${leader.label.toLowerCase()}`)));
+}
+
+// A labelled slider. With heterochromia on it gains a ▾ toggle that splits it into a
+// Right eye and Left eye slider (keys[0] = right eye, keys[1] = left eye).
+function adjustControl({ title, ends, text, keys, cat, item, min, max, splitKey,
+  forceSplit, sideLabels = ["Right eye", "Left eye"] }) {
+  // forceSplit (a tick elsewhere) shows the two sliders with no ▾ arrow.
+  const perEye = forceSplit === undefined && cat.heterochromia && item.hetero;
+  const split = forceSplit ?? (perEye && state.split[splitKey]);
+  const sliders = [];
+  const get = (k) => item[k] ?? item[keys[0]] ?? 0;
+
+  const makeSlider = (label, readKey, writeKeys) => {
+    const value = el("span", { class: "shade-value" }, text(get(readKey)));
+    const input = el("input", {
+      type: "range", min, max, step: 1, value: get(readKey),
+      class: "shade-slider", "aria-label": label,
+      on: {
+        input: () => {
+          for (const k of writeKeys) item[k] = Number(input.value);
+          value.textContent = text(Number(input.value));
+          save();
+          updatePreview();
+        },
+        change: () => renderParts(),
+      },
+    });
+    sliders.push({ input, value, readKey, writeKeys });
+    return { input, value };
+  };
+
+  const wrap = el("div", { class: "shade" });
+  const head = el("div", { class: "shade-head" });
+  const titleEl = el("h3", {}, title);
+  if (perEye) {
+    titleEl.append(el("button", {
+      type: "button", class: "split-toggle", "aria-expanded": String(!!split),
+      title: split ? "Adjust both eyes together" : "Adjust each eye separately",
+      on: { click: () => { state.split[splitKey] = !split; renderPalettes(); } },
+    }, split ? "▴" : "▾"));
+  }
+  head.append(titleEl);
+  wrap.append(head);
+
+  const row = (input, label) => el("div", { class: "shade-row" },
+    el("span", { class: "shade-end", "aria-hidden": "true" }, ends[0]), input,
+    el("span", { class: "shade-end", "aria-hidden": "true" }, ends[1]));
+
+  if (split) {
+    for (const [label, key] of [[sideLabels[0], keys[0]], [sideLabels[1], keys[1]]]) {
+      const { input, value } = makeSlider(`${title}, ${label}`, key, [key]);
+      wrap.append(el("div", { class: "shade-sub" }, el("span", { class: "shade-sub-label" }, label), value), row(input, label));
+    }
+  } else {
+    const { input, value } = makeSlider(title, keys[0], [keys[0], keys[1]]);
+    head.append(value);
+    wrap.append(row(input));
+  }
+
+  // Narrow the range later (e.g. shade limits) and pull values back inside it.
+  wrap.setRange = (lo, hi) => {
+    let changedAny = false;
+    for (const s of sliders) {
+      s.input.min = lo; s.input.max = hi;
+      s.input.disabled = lo === hi;
+      for (const k of s.writeKeys) {
+        const v = item[k] ?? 0;
+        const c = Math.max(lo, Math.min(hi, v));
+        if (c !== v) { item[k] = c; changedAny = true; }
+      }
+      s.input.value = get(s.readKey);
+      s.value.textContent = text(get(s.readKey));
+    }
+    if (changedAny) { save(); updatePreview(); }
+  };
+  return wrap;
+}
+
+function followLabel(set) {
+  const label = config.paletteSets?.[set]?.label ?? pretty(set);
+  return `Match ${label.replace(/s$/, "").toLowerCase()}`;
+}
+
+function paletteLabel(ref) {
+  if (!ref) return "Unpainted";
+  if (ref.follow) return `${followLabel(ref.follow)} (${findPalette(ref)?.name ?? "none"})`;
+  return findPalette(ref)?.name ?? "";
+}
+
+function renderPalettes() {
+  const box = $("#palettes");
+  box.replaceChildren();
+  const cat = catByKey.get(state.active);
+  if (!cat || !cat.parts.length) return;
+  const item = focusedItem(cat.key);
+  if (!item) {
+    box.append(el("p", { class: "hint" }, "Choose a part to pick its colour."));
+    return;
+  }
+
+  const current = paletteLabel(item.pal);
+  const nameEl = el("span", { class: "palette-name", "data-current": current }, current);
+  const heading = cat.heterochromia && item.hetero ? "Right eye" : "Colour";
+  box.append(el("div", { class: "palettes-head" }, el("h3", {}, heading), nameEl));
+
+  const ownKey = paletteSet(cat.key);
+  const own = paletteCats[ownKey] || [];
+  const row = el("div", { class: "gem-row" });
+  if (cat.follows) row.append(gem({ follow: cat.follows }, followLabel(cat.follows), item.pal, nameEl));
+  if (own.length) for (const p of own) row.append(gem({ cat: ownKey, id: p.id }, p.name, item.pal, nameEl));
+  else if (!cat.follows) row.append(el("p", { class: "hint" }, `No palettes in ${config.paths?.palettes ?? "palettes"}/${ownKey}/ yet.`));
+  box.append(row);
+  if (cat.heterochromia && item.hetero) {
+    box.append(moreColours(ownKey, item.pal, nameEl, pickPalette, "morePalettes"));
+  }
+  if (cat.sidePart) box.append(sidePartControl(cat, item));
+  if (cat.mirror) box.append(mirrorControl(item));
+  if (cat.heterochromia) box.append(heteroControl(cat, item, own, ownKey));
+  if (cat.sclera) box.append(scleraControl(cat, item, own, ownKey));
+  if (cat.shade) box.append(shadeControl(cat, item));
+  if (cat.position) box.append(positionControl(cat, item));
+
+  if (isLinked(cat.key)) {
+    const sharers = cats.filter((c) => c.parts.length && paletteSet(c.key) === ownKey).map((c) => c.label);
+    const setLabel = config.paletteSets[ownKey].label || pretty(ownKey);
+    box.append(el("p", { class: "hint" }, `${setLabel} are shared by ${sharers.join(", ")}.`));
+  }
+
+  if (!(cat.heterochromia && item.hetero)) {
+    box.append(moreColours(ownKey, item.pal, nameEl, pickPalette, "morePalettes"));
+  }
+}
+
+// "More colours ▾": palettes from every other category. Each eye gets its own with
+// heterochromia on, so flagKey says which open/closed state to use.
+function moreColours(ownKey, activeRef, nameEl, onPick, flagKey) {
+  const wrap = el("div", { class: "more-colours" });
+  const open = !!state[flagKey];
+  const rank = (k) => { const i = cats.findIndex((c) => c.key === k); return i < 0 ? Infinity : i; };
+  const otherKeys = Object.keys(paletteCats)
+    .filter((k) => k !== ownKey && paletteCats[k].length)
+    .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  wrap.append(el("button", {
+    type: "button", class: "more-toggle", "aria-expanded": String(open),
+    on: { click: () => { state[flagKey] = !open; renderPalettes(); } },
+  }, open ? "Fewer colours ▴" : "More colours ▾"));
+  if (open) {
+    for (const key of otherKeys) {
+      const label = config.paletteSets?.[key]?.label ?? catByKey.get(key)?.label ?? pretty(key.split("/").at(-1));
+      wrap.append(el("div", { class: "more-group-label" }, label));
+      const r = el("div", { class: "gem-row" });
+      for (const p of paletteCats[key]) r.append(gem({ cat: key, id: p.id }, p.name, activeRef, nameEl, onPick));
+      wrap.append(r);
+    }
+    wrap.append(el("div", { class: "more-group-label" }, "Other"));
+    wrap.append(el("div", { class: "gem-row" }, gem(null, "Unpainted", activeRef, nameEl, onPick)));
+  }
+  return wrap;
+}
+
+// ---------- camera: glide to whatever is being edited ----------
+// y = height to look at (model spans -16 feet .. 16 head top), zoom = closeness.
+const FOCUS = {
+  full: { y: 0, zoom: 0.75 },
+  head: { y: 10.5, zoom: 1.55 },
+  torso: { y: 1, zoom: 0.95 },
+  legs: { y: -7, zoom: 0.95 },
+  feet: { y: -10, zoom: 1.15 },
+};
+const FOCUS_BY_NAME = {
+  markings: "full",
+  head: "head", hair: "head", headwear: "head", eyes: "head", eyebrows: "head", mouths: "head", ears: "head", facial_hair: "head",
+  body: "torso", tops: "torso", outerwear: "torso", accessories: "torso", arms: "torso", gloves: "torso",
+  legs: "legs", bottoms: "legs", footwear: "feet",
+};
+// Thumbnail crop of the flat front view (16x32) for each focus.
+const CROPS = {
+  full: { x: 0, y: 0, w: 16, h: 32 },
+  head: { x: 4, y: 0, w: 8, h: 8 },
+  torso: { x: 0, y: 8, w: 16, h: 12 },
+  legs: { x: 2, y: 20, w: 12, h: 12 },
+  feet: { x: 2, y: 24, w: 12, h: 8 },
+};
+const focusName = (cat) => (cat && (FOCUS[cat.focus] ? cat.focus : FOCUS_BY_NAME[cat.key.split("/").at(-1)])) || "full";
+
+let camGoal = FOCUS.full;
+let camFrame = 0;
+const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+
+function focusCamera(cat) {
+  camGoal = FOCUS[focusName(cat)];
+  if (viewer && !camFrame) camFrame = requestAnimationFrame(stepCamera);
+}
+
+function stepCamera() {
+  camFrame = 0;
+  if (!viewer) return;
+  const cam = viewer.camera;
+  const target = viewer.controls.target;
+  const goalDist = 4.5 + 16.5 / Math.tan((cam.fov * Math.PI) / 360) / camGoal.zoom;
+  const k = reduceMotion?.matches ? 1 : 0.09;
+
+  const dy = (camGoal.y - target.y) * k;
+  target.y += dy;
+  cam.position.y += dy;
+
+  const offset = cam.position.clone().sub(target);
+  const dist = offset.length();
+  const nextDist = dist + (goalDist - dist) * k;
+  cam.position.copy(target).add(offset.multiplyScalar(nextDist / dist));
+  viewer.controls.update();
+
+  if (Math.abs(camGoal.y - target.y) > 0.02 || Math.abs(goalDist - nextDist) > 0.05) {
+    camFrame = requestAnimationFrame(stepCamera);
+  }
+}
+
+// ---------- preview ----------
+const skinCanvas = document.createElement("canvas");
+skinCanvas.width = C.SKIN_W; skinCanvas.height = C.SKIN_H;
+let viewer = null;
+let motion = null;            // "checking itself out" animation controller
+let pendingReaction = null;   // category key to react to once the new skin is shown
+let previewToken = 0;
+
+async function updatePreview() {
+  const token = ++previewToken;
+  const hover = state.hover && catByKey.get(state.hover.cat);
+  const sel = hover ? selWith(hover, state.hover.part) : state.sel;
+  const skin = await composeSelection(sel);
+  if (token !== previewToken) return;
+  const img = new ImageData(skin, C.SKIN_W, C.SKIN_H);
+  skinCanvas.getContext("2d").putImageData(img, 0, 0);
+  $("#flat").getContext("2d").putImageData(img, 0, 0);
+  if (viewer) viewer.loadSkin(skinCanvas, { model: state.model === "slim" ? "slim" : "default" });
+  if (pendingReaction && motion && state.view === "3d") motion.react(pendingReaction);
+  pendingReaction = null;
+  $("#model-note").hidden = state.model !== "slim";
+}
+
+function setupViewer() {
+  const canvas = $("#viewer");
+  const msg = $("#viewer-msg");
+  if (!window.skinview3d) {
+    msg.textContent = "The 3D model couldn't load, so here's the flat texture instead.";
+    msg.hidden = false;
+    setView("2d");
+    return;
+  }
+  try {
+    viewer = new skinview3d.SkinViewer({ canvas, width: 300, height: 400 });
+    motion = createCheckOutAnimation(skinview3d);
+    viewer.animation = motion.animation;
+    viewer.zoom = FOCUS.full.zoom;
+    viewer.controls.enablePan = false;
+    viewer.controls.minDistance = 14;
+    viewer.controls.maxDistance = 90;
+    viewer.globalLight.intensity = 2.2;
+    viewer.cameraLight.intensity = 0.9;
+    const stage = $("#stage");
+    const fit = () => { viewer.setSize(stage.clientWidth, stage.clientHeight); };
+    new ResizeObserver(fit).observe(stage);
+    fit();
+  } catch (err) {
+    console.warn("3D viewer failed", err);
+    viewer = null;
+    msg.textContent = "This browser can't show the 3D model, so here's the flat texture instead.";
+    msg.hidden = false;
+    setView("2d");
+  }
+}
+
+function setView(view) {
+  state.view = view;
+  for (const b of document.querySelectorAll("[data-view]")) b.classList.toggle("active", b.dataset.view === view);
+  $("#viewer").hidden = view !== "3d";
+  $("#flat").hidden = view !== "2d";
+  if (view === "3d") $("#viewer-msg").hidden = !!viewer;
+}
+
+function setModel(model) {
+  state.model = model;
+  for (const b of document.querySelectorAll("[data-model]")) b.classList.toggle("active", b.dataset.model === model);
+  changed();
+}
+
+function download() {
+  skinCanvas.toBlob((blob) => {
+    const a = el("a", { href: URL.createObjectURL(blob), download: "excalibur_skin.png" });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }, "image/png");
+}
+
+// ← → cycle options, ↑ ↓ move between steps (unless typing in a field).
+function onKey(e) {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.target.closest?.("input, textarea, select")) return;
+  const order = menuOrder();
+  const i = order.findIndex((c) => c.key === state.active);
+  if (e.key === "ArrowLeft") { cycle(-1); e.preventDefault(); }
+  else if (e.key === "ArrowRight") { cycle(1); e.preventDefault(); }
+  else if (e.key === "ArrowUp" && i > 0) { selectCategory(order[i - 1].key); e.preventDefault(); }
+  else if (e.key === "ArrowDown" && i < order.length - 1) { selectCategory(order[i + 1].key); e.preventDefault(); }
+}
+
+// ---------- boot ----------
+function showError(html) {
+  const box = $("#error");
+  box.innerHTML = html;
+  box.hidden = false;
+}
+
+async function fetchJSON(path) {
+  const res = await fetch(path, { cache: "no-cache" });
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+  return res.json();
+}
+
+function buildCategories() {
+  const seen = new Set();
+  const groupLabels = config.groups || {};
+  const add = (key, cfg = {}) => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    const group = key.split("/")[0];
+    const cat = {
+      key,
+      label: cfg.label || pretty(key.split("/").at(-1)),
+      group,
+      groupLabel: groupLabels[group] || pretty(group),
+      multi: !!cfg.multi,
+      required: !!cfg.required,
+      paletteKey: cfg.palettes || key,
+      focus: cfg.focus,
+      shade: !!cfg.shade,
+      follows: cfg.follows,
+      shadowUnder: cfg.shadowUnder,
+      heterochromia: !!cfg.heterochromia,
+      sclera: !!cfg.sclera,
+      mirror: !!cfg.mirror,
+      sideSplit: !!cfg.sideSplit,
+      sidePart: !!cfg.sidePart,
+      followsPosition: cfg.followsPosition,
+      position: cfg.position ? { min: cfg.position.min ?? 0, max: cfg.position.max ?? 0 } : null,
+      parts: manifest.parts[key] || [],
+    };
+    cats.push(cat);
+    catByKey.set(key, cat);
+  };
+  for (const cfg of config.categories || []) add(cfg.key, cfg);
+  for (const key of Object.keys(manifest.parts || {})) add(key);
+  paletteCats = manifest.palettes || {};
+}
+
+// Menu order groups categories; draw order (layering) is the config order.
+function menuOrder() {
+  const groups = [];
+  for (const c of cats) if (!groups.includes(c.group)) groups.push(c.group);
+  return groups.flatMap((g) => cats.filter((c) => c.group === g));
+}
+
+async function init() {
+  try {
+    [config, manifest] = await Promise.all([fetchJSON("config.json"), fetchJSON("manifest.json")]);
+  } catch (err) {
+    console.error(err);
+    showError("Couldn't load <code>manifest.json</code>. Run <code>python tools/build_manifest.py</code> and serve the folder over http (not file://).");
+    return;
+  }
+  tones = config.tones || C.DEFAULT_TONES;
+  lut = C.buildToneLookup(tones);
+  fixedColors = C.buildFixedColors(config.fixedColors ?? C.DEFAULT_FIXED_COLORS);
+  if (config.shadower?.file) {
+    const im = await loadImageData(config.shadower.file);
+    if (im) shadowerSlots = C.buildKey(C.readPalette(im.data, im.w, im.h, tones.length));
+    else console.warn(`Shadower palette ${config.shadower.file} not found`);
+  }
+  if (config.title) { document.title = config.title; $("#title").textContent = config.title; }
+
+  buildCategories();
+  await sortPalettesByColour();
+  restore();
+  ensureRequired();
+  if (!state.active) state.active = (cats.find((c) => c.parts.length) || cats[0])?.key ?? null;
+
+  for (const b of document.querySelectorAll("[data-view]")) b.addEventListener("click", () => setView(b.dataset.view));
+  for (const b of document.querySelectorAll("[data-model]")) b.addEventListener("click", () => setModel(b.dataset.model));
+  $("#btn-download").addEventListener("click", download);
+  $("#btn-random").addEventListener("click", randomise);
+  $("#btn-reset").addEventListener("click", reset);
+  $("#btn-prev").addEventListener("click", () => cycle(-1));
+  $("#btn-next").addEventListener("click", () => cycle(1));
+  document.addEventListener("keydown", onKey);
+
+  setupViewer();
+  focusCamera(catByKey.get(state.active));
+  setModel(state.model);
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", init);
+} else {
+  init();
+}

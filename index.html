@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Excalibur Skin Creator</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script src="vendor/skinview3d.bundle.js" defer></script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <h1 id="title">Excalibur Skin Creator</h1>
+    <div class="topbar-actions">
+      <button id="btn-random" class="btn-quiet" type="button">Randomise</button>
+      <label class="true-random" for="true-random"><input type="checkbox" id="true-random"> True random</label>
+      <button id="btn-reset" class="btn-quiet" type="button">Reset</button>
+    </div>
+  </header>
+
+  <nav class="rail frame" aria-label="Categories"><div class="frame-scroll" id="categories"></div></nav>
+
+  <main class="stage" id="stage">
+    <canvas id="viewer" class="view-3d" aria-label="3D preview of your skin"></canvas>
+    <canvas id="flat" class="view-2d" width="64" height="64" hidden aria-label="Flat skin texture"></canvas>
+    <p id="viewer-msg" class="stage-msg" hidden></p>
+  </main>
+
+  <section class="panel frame" aria-labelledby="cat-title">
+    <div class="frame-scroll">
+    <header class="panel-head">
+      <h2 id="cat-title">Loading…</h2>
+      <div class="cycler" id="cycler">
+        <button id="btn-prev" class="cycle-btn" type="button" aria-label="Previous option">‹</button>
+        <span id="current-name" class="current-name" aria-live="polite"></span>
+        <button id="btn-next" class="cycle-btn" type="button" aria-label="Next option">›</button>
+      </div>
+      <p id="cat-hint" class="hint"></p>
+    </header>
+    <div class="divider" aria-hidden="true"></div>
+    <div id="parts" class="parts-grid"></div>
+    <div id="palettes" class="palettes"></div>
+    </div>
+  </section>
+
+  <footer class="bottombar">
+    <div class="bottombar-left">
+      <div class="seg" id="model-toggle" role="group" aria-label="Arm width">
+        <button class="seg-btn active" data-model="classic" type="button">Classic arms</button>
+        <button class="seg-btn" data-model="slim" type="button">Slim arms</button>
+      </div>
+      <div class="seg" role="group" aria-label="Preview mode">
+        <button class="seg-btn active" data-view="3d" type="button">Model</button>
+        <button class="seg-btn" data-view="2d" type="button">Texture</button>
+      </div>
+    </div>
+    <p class="drag-hint">Drag to turn the model, scroll to zoom</p>
+    <div class="bottombar-right">
+      <p id="model-note" class="hint" hidden>Choose the slim arm model in your launcher when you upload.</p>
+      <button id="btn-download" class="btn-accept" type="button">Download skin</button>
+    </div>
+  </footer>
+
+  <div id="error" class="error" hidden></div>
+</body>
+</html>

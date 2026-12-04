@@ -1,0 +1,31 @@
+{
+  "title": "Excalibur Skin Creator",
+  "paths": {"parts": "assets", "palettes": "assets/palettes", "ignore": ["palettes", "program"]},
+  "tones": [87, 111, 135, 159, 183, 207, 231, 255],
+  "fixedColors": {"#ff0000": "#ffffff"},
+  "sclera": {"key": "#ff0000"},
+  "fallbacks": [{"file": "assets/underwear.png", "unless": "style/bottoms"}],
+  "shadower": {"file": "assets/palettes/shadower.png", "follows": "skin"},
+  "paletteSets": {"skin": {"label": "Skin tones", "linked": true}},
+  "groups": {"body": "Body", "style": "Style"},
+  "categories": [
+    {"key": "body/body", "label": "Torso", "palettes": "skin", "required": true},
+    {"key": "body/head", "label": "Head", "palettes": "skin", "required": true},
+    {"key": "body/arms", "label": "Arms", "palettes": "skin", "required": true},
+    {"key": "body/legs", "label": "Legs", "palettes": "skin", "required": true},
+    {"key": "body/ears", "label": "Ears", "palettes": "skin"},
+    {"key": "body/markings", "label": "Markings", "multi": true},
+    {"key": "body/eyes", "label": "Eyes", "heterochromia": true, "sclera": true, "shade": true, "position": {"min": -1, "max": 2}},
+    {"key": "body/eyebrows", "label": "Eyebrows", "palettes": "body/hair", "shade": true, "shadowUnder": "body/eyes", "position": {"min": -2, "max": 2}, "sideSplit": true, "sidePart": true, "followsPosition": "body/eyes"},
+    {"key": "body/mouths", "label": "Mouth", "follows": "skin", "position": {"min": -1, "max": 1}},
+    {"key": "body/facial_hair", "label": "Facial Hair", "palettes": "body/hair", "shade": true},
+    {"key": "style/bottoms", "label": "Bottoms"},
+    {"key": "style/footwear", "label": "Footwear"},
+    {"key": "style/tops", "label": "Tops"},
+    {"key": "style/gloves", "label": "Gloves"},
+    {"key": "style/outerwear", "label": "Outerwear"},
+    {"key": "body/hair", "label": "Hair", "mirror": true, "shadowUnder": "body/eyes"},
+    {"key": "style/headwear", "label": "Headwear"},
+    {"key": "style/accessories", "label": "Accessories", "multi": true, "shade": true}
+  ]
+}
