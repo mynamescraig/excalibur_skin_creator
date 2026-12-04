@@ -323,13 +323,28 @@ const CURATED_CHANCE = {
   markings: 0.25, accessories: 0.25,
 };
 
-function randomise() {
+// Curated randomise: shade weights per category (shade -> relative chance; negative =
+// darker). Eyes lean dark, since very light irises read as glowing.
+const CURATED_SHADE = {
+  eyes: { "-3": 2, "-2": 3, "-1": 4, 0: 3, 1: 1 },
+};
+function weightedShade(weights) {
+  const entries = Object.entries(weights).map(([k, w]) => [Number(k), w]);
+  let r = Math.random() * entries.reduce((t, [, w]) => t + w, 0);
+  for (const [shade, w] of entries) if ((r -= w) < 0) return shade;
+  return 0;
+}
+
+let randomiseRun = 0;
+async function randomise() {
   const rand = (arr) => arr[Math.floor(Math.random() * arr.length)];
   const randInt = (lo, hi) => lo + Math.floor(Math.random() * (hi - lo + 1));
   const wild = !!$("#true-random")?.checked;
   state.sel = {}; state.focus = {}; state.linked = {};
   pendingReaction = "*";
   const shared = {};   // curated: one pick per shared palette set (e.g. hair colour for hair + brows)
+  const clampLater = []; // curated shades still to fit to their part's range
+  const run = ++randomiseRun;
   const allRefs = Object.entries(paletteCats).flatMap(([k, list]) => list.map((p) => ({ cat: k, id: p.id })));
 
   for (const cat of cats) {
@@ -347,7 +362,10 @@ function randomise() {
       if (isLinked(cat.key)) pal = state.linked[set] ??= pal;
       if (cat.follows) pal = { follow: cat.follows };
       // multi categories (markings, accessories) get at most one item
-      state.sel[cat.key] = [{ part: rand(cat.parts).id, pal, shade: 0, offset: 0 }];
+      const item = { part: rand(cat.parts).id, pal, shade: 0, offset: 0 };
+      const shades = cat.shade && CURATED_SHADE[name];
+      if (shades) { item.shade = weightedShade(shades); clampLater.push([cat, item]); }
+      state.sel[cat.key] = [item];
       continue;
     }
 
@@ -375,7 +393,13 @@ function randomise() {
       return item;
     });
   }
-  changed();
+  // Keep each randomised shade within what its part can take before collapsing to one tone.
+  await Promise.all(clampLater.map(async ([cat, item]) => {
+    const pixels = await partPixels(findPart(cat, item.part));
+    const range = pixels ? C.shadeRange(C.usedSlots(pixels, lut, fixedColors), tones.length) : { min: 0, max: 0 };
+    item.shade = Math.max(range.min, Math.min(range.max, item.shade));
+  }));
+  if (run === randomiseRun) changed();   // a newer click has taken over
 }
 
 // The raw config.json entry for a category (for options not copied onto cat).
