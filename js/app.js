@@ -753,7 +753,7 @@ function sidePartControl(cat, item) {
   return wrap;
 }
 
-// "Own skin tone": stop following the shared skin tone. Arms and legs can then also
+// "Individual skin tone": stop following the shared skin tone. Arms and legs can then also
 // take a different tone on each side.
 function ownToneControl(cat, item, own, ownKey) {
   const wrap = el("div", { class: "own-tone" });
@@ -762,7 +762,7 @@ function ownToneControl(cat, item, own, ownKey) {
     const box = el("input", { type: "checkbox", id, checked, on: { change: () => onChange(box.checked) } });
     return el("div", { class: "hetero" }, el("label", { class: "hetero-label", for: id }, box, el("span", {}, text)));
   };
-  wrap.append(tick("own-tone-tick", "Own skin tone", !!item.ownTone, (on) => {
+  wrap.append(tick("own-tone-tick", "Individual skin tone", !!item.ownTone, (on) => {
     item.ownTone = on;
     if (!on) { item.pal = state.linked[set] ?? defaultPalette(cat.key); item.sideTones = false; }
     changed();
@@ -1073,7 +1073,8 @@ function renderPalettes() {
     const sharers = cats.filter((c) => c.parts.length && paletteSet(c.key) === ownKey
       && !selOf(c.key).some((i) => i.ownTone)).map((c) => c.label);
     const setLabel = config.paletteSets[ownKey].label || pretty(ownKey);
-    box.append(el("p", { class: "hint" }, `${setLabel} are shared by ${sharers.join(", ")}.`));
+    box.append(el("p", { class: "hint" }, `${setLabel} are shared by ${sharers.join(", ")}. `
+      + `Tick Individual skin tone to colour ${cat.label} separately.`));
   }
 
   if (!(cat.heterochromia && item.hetero) && !(cat.limbSides && item.ownTone && item.sideTones)) {

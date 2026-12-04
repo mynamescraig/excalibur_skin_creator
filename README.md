@@ -76,7 +76,7 @@ Set `"linked": false` to let each category choose separately.
 - `"sideSplit": true` adds a "Move each brow separately" tick that splits Position into right/left.
 - `"sidePart": true` adds a "Different … on each side" tick: the main grid picks the right side and a
   second grid picks the left (on for eyebrows).
-- Skin-tone parts get an "Own skin tone" tick to stop following the shared tone. `"limbSides": "arms"`
+- Skin-tone parts get an "Individual skin tone" tick to stop following the shared tone. `"limbSides": "arms"`
   / `"legs"` adds "Different tone for each side" (right and left limbs coloured separately).
 - `"shade": true` adds a Shade slider that moves the part lighter or darker along its
   palette (on for eyes, eyebrows, facial hair and accessories). It stops while the part still
