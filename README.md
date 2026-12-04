@@ -25,8 +25,9 @@ All art lives in folders. Adding a part or palette means dropping in a PNG — n
   onto the character's current skin tone, in any part. Use them where a part needs skin, like
   hair shading the forehead: shadower colour 3 becomes skin colour 3, whatever the hair's palette.
 - Any other **coloured** (non-grey) pixel is kept as-is, so you can bake in fixed details.
-- **Slim arms:** add `<name>_slim.png` next to `<name>.png`. If a part has no slim
-  version, the classic file is used for both (fine for parts that don't touch the arms).
+- **Slim arms:** draw classic (4px) arms only. On the Slim model the arms are slimmed
+  automatically: each 4-wide face loses the column on the arm's outer side, the way
+  Maffhew slimmed Steve. To override that for one part, add `<name>_slim.png` next to it.
 - The file name becomes the display name: `long_braid.png` → "Long Braid".
 - Files or folders starting with `_` are ignored (handy for work-in-progress).
 
