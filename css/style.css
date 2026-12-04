@@ -53,19 +53,20 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
 .backdrop-px { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
 
 /* Pixel rule for effects: glows are stepped hard rings, gradients are hard bands. */
+/* Frame: Craig's pixel border (assets/program/frame.png, built from the pieces in
+   assets/program/frame/ by tools/build_frame.py) as a 9-slice at 3x, with its body
+   colour #382a25 filling the inside. */
 .frame {
   position: fixed; z-index: 2;
-  background: linear-gradient(180deg,
-    rgba(33, 26, 19, 0.94) 0 34%, rgba(29, 23, 17, 0.93) 34% 67%, rgba(24, 19, 14, 0.92) 67% 100%);
-  border: 1px solid var(--gilt-faint);
+  --frame-px: 3px;
+  border: calc(4 * var(--frame-px)) solid #382a25;
+  border-image: url("../assets/program/frame.png") 4 fill / calc(4 * var(--frame-px)) stretch;
+  image-rendering: pixelated;
+  background: #382a25;
   box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.35), 12px 12px 0 rgba(0, 0, 0, 0.15);
 }
-.frame::before {
-  content: ""; position: absolute; inset: 5px; pointer-events: none;
-  border: 1px solid rgba(201, 164, 92, 0.12);
-}
 .frame::after {
-  content: ""; position: absolute; top: -7px; left: 50%;
+  content: ""; position: absolute; top: calc(-7px - 3.5 * var(--frame-px)); left: 50%;
   width: 14px; height: 14px; transform: translateX(-50%);
   background: url("../assets/program/frame_diamond.png") center / 100% 100% no-repeat;
   image-rendering: pixelated;
@@ -105,7 +106,7 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
   width: var(--rail-w);
 }
 .frame-scroll {
-  position: absolute; inset: 7px; overflow-y: auto;
+  position: absolute; inset: 0; overflow-y: auto;
   scrollbar-width: thin; scrollbar-color: var(--gilt-faint) transparent;
 }
 .rail .frame-scroll { padding: 16px 6px 10px; }
