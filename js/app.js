@@ -324,9 +324,11 @@ const CURATED_CHANCE = {
 };
 
 // Curated randomise: shade weights per category (shade -> relative chance; negative =
-// darker). Eyes lean dark, since very light irises read as glowing.
+// darker). Eyes are drawn in the lightest grey, so "as drawn" is each palette's palest
+// tone and reads as blank; their real colour sits 3-5 steps down, so that's where
+// randomise aims.
 const CURATED_SHADE = {
-  eyes: { "-3": 2, "-2": 3, "-1": 4, 0: 3, 1: 1 },
+  eyes: { "-5": 2, "-4": 4, "-3": 4, "-2": 2, "-1": 1 },
 };
 function weightedShade(weights) {
   const entries = Object.entries(weights).map(([k, w]) => [Number(k), w]);
