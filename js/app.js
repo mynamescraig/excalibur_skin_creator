@@ -1,4 +1,5 @@
 import * as C from "./compose.js";
+import { decodePNG, encodePNG } from "./png.js";
 import { createCheckOutAnimation } from "./animate.js";
 import { initPixelFx } from "./pixelfx.js";
 
@@ -66,6 +67,13 @@ function readPixels(source, w, h) {
   return { w, h, data: ctx.getImageData(0, 0, w, h).data };
 }
 
+// Way 0: read the PNG bytes directly (js/png.js), never through a canvas, so privacy
+// browsers that nudge canvas colours (Brave) can't break exact colour matches.
+async function decodeOwn(blob) {
+  const im = await decodePNG(await blob.arrayBuffer());
+  if (!im) throw new Error("not a PNG this decoder handles");
+  return im;
+}
 // Way 1: createImageBitmap (doesn't stall in background tabs, unlike <img>.decode()).
 async function decodeBitmap(blob) {
   const img = await createImageBitmap(blob, { colorSpaceConversion: "none", premultiplyAlpha: "none" });
@@ -91,7 +99,7 @@ async function fetchImageData(path) {
       const res = await fetch(encodeURI(path), { cache });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const blob = await res.blob();
-      for (const decode of [decodeBitmap, decodeImgElement]) {
+      for (const decode of [decodeOwn, decodeBitmap, decodeImgElement]) {
         try {
           const im = await decode(blob);
           if (!isBlank(im.data)) return { im, ok: true };
@@ -1290,6 +1298,7 @@ async function updatePreview() {
   const sel = hover ? selWith(hover, state.hover.part) : state.sel;
   const skin = await composeSelection(sel);
   if (token !== previewToken) return;
+  lastSkin = skin;
   const img = new ImageData(skin, C.SKIN_W, C.SKIN_H);
   skinCanvas.getContext("2d", CPU_CANVAS).putImageData(img, 0, 0);
   $("#flat").getContext("2d", CPU_CANVAS).putImageData(img, 0, 0);
@@ -1350,12 +1359,15 @@ function setModel(model) {
   changed();
 }
 
-function download() {
-  skinCanvas.toBlob((blob) => {
-    const a = el("a", { href: URL.createObjectURL(blob), download: "excalibur_skin.png" });
-    document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  }, "image/png");
+// The download is encoded straight from the composed pixels (js/png.js), not read back
+// from the canvas, so privacy browsers can't nudge its colours. Canvas only as fallback.
+let lastSkin = null;
+async function download() {
+  let blob = lastSkin ? await encodePNG(C.SKIN_W, C.SKIN_H, lastSkin).catch(() => null) : null;
+  if (!blob) blob = await new Promise((r) => skinCanvas.toBlob(r, "image/png"));
+  const a = el("a", { href: URL.createObjectURL(blob), download: "excalibur_skin.png" });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 // ← → cycle options, ↑ ↓ move between steps (unless typing in a field).
