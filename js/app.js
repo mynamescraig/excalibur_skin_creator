@@ -242,10 +242,14 @@ async function composeSelection(sel) {
   // Fallback layers: e.g. underwear whenever nothing is picked under Bottoms.
   for (const fb of config.fallbacks || []) {
     if (selOf(fb.unless, sel).length || !catByKey.has(fb.unless)) continue;
-    const im = await loadImageData(fb.file);
-    if (!im) continue;
+    // { part, palette } uses one of the category's own parts (e.g. underwear in Linen);
+    // { file } draws a loose image in its greys.
+    const part = fb.part && findPart(catByKey.get(fb.unless), fb.part);
+    const pixels = part ? await partPixels(part) : fb.file ? (await loadImageData(fb.file))?.data : null;
+    if (!pixels) continue;
+    const palette = fb.palette ? await paletteColors({ cat: paletteSet(fb.unless), id: fb.palette }) : C.greyPalette(tones);
     if (!byCat.has(fb.unless)) byCat.set(fb.unless, []);
-    byCat.get(fb.unless).push({ pixels: im.data, palette: C.greyPalette(tones), shade: 0 });
+    byCat.get(fb.unless).push({ pixels, palette, shade: 0 });
   }
   const layers = [];
   for (const cat of cats) {
@@ -363,8 +367,12 @@ async function randomise() {
       let pal = shared[set] ??= ownPick();             // same colour across a shared set
       if (isLinked(cat.key)) pal = state.linked[set] ??= pal;
       if (cat.follows) pal = { follow: cat.follows };
-      // multi categories (markings, accessories) get at most one item
-      const item = { part: rand(cat.parts).id, pal, shade: 0, offset: 0 };
+      // multi categories (markings, accessories) get at most one item; parts listed
+      // in the category's "randomExclude" (e.g. underwear) are left to the player
+      const skip = new Set(catConfig(cat.key).randomExclude || []);
+      const pool = cat.parts.filter((p) => !skip.has(p.id));
+      if (!pool.length) continue;
+      const item = { part: rand(pool).id, pal, shade: 0, offset: 0 };
       const shades = cat.shade && CURATED_SHADE[name];
       if (shades) { item.shade = weightedShade(shades); clampLater.push([cat, item]); }
       state.sel[cat.key] = [item];

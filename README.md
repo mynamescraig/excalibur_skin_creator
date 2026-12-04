@@ -62,8 +62,10 @@ Set `"linked": false` to let each category choose separately.
   skin tone until a specific palette is picked (on for the mouth).
 - `"position": {"min": -1, "max": 2}` adds a Position slider that moves the part up
   (negative) or down (positive) that many pixels inside the face (on for eyes).
-- Top-level `"fallbacks"`: images drawn when a category is empty, at that category's layer.
-  `assets/underwear.png` is drawn whenever nothing is picked under Bottoms.
+- Top-level `"fallbacks"`: drawn when a category is empty, at that category's layer. Either
+  `{"part": "<id>", "palette": "<id>"}` (one of the category's own parts) or `{"file": "..."}`.
+  Bottoms "None" shows the Underwear part in Linen; Underwear is also pickable in any colour.
+- `"randomExclude": ["<part id>"]` keeps parts out of the regular Randomise (Underwear).
 - `"shadowUnder": "body/eyes"` draws the part's shadower pixels beneath that category while
   the rest stays in place (eyebrows: brow on top of the eyes, its skin shadow underneath).
 - `"heterochromia": true` adds a tick box for a different colour on each eye. The split is
