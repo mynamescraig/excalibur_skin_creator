@@ -363,7 +363,11 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
     display: flex; gap: 2px; overflow-x: auto; padding: 12px 8px 8px;
     scroll-snap-type: x proximity;
   }
-  .rail-group { display: none; }
+  .rail-group {
+    display: flex; align-items: center; flex: none; margin: 0 2px 0 10px;
+    font-size: 14px; color: var(--gilt); opacity: 0.8; scroll-snap-align: start;
+  }
+  .rail-group:first-child { margin-left: 2px; }
   .rail-item { flex: none; width: auto; grid-template-columns: 10px auto; scroll-snap-align: start; padding: 6px 10px; }
   .rail-item .rail-sel { display: none; }
 

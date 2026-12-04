@@ -62,6 +62,9 @@ Set `"linked": false` to let each category choose separately.
   skin tone until a specific palette is picked (on for the mouth).
 - `"position": {"min": -1, "max": 2}` adds a Position slider that moves the part up
   (negative) or down (positive) that many pixels inside the face (on for eyes).
+- Top-level `"menu"`: sections of the left-hand list and the categories in each, in order,
+  e.g. `{"label": "Head", "items": ["body/eyes", "body/hair"]}`. Only the menu changes:
+  folders and layer order stay as they are. Categories not listed go at the end.
 - Top-level `"fallbacks"`: drawn when a category is empty, at that category's layer. Either
   `{"part": "<id>", "palette": "<id>"}` (one of the category's own parts) or `{"file": "..."}`.
   Bottoms "None" shows the Underwear part in Linen; Underwear is also pickable in any colour.

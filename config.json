@@ -10,6 +10,12 @@
   "shadower": {"file": "assets/palettes/shadower.png", "follows": "skin"},
   "paletteSets": {"skin": {"label": "Skin tones", "linked": true}},
   "groups": {"body": "Body", "style": "Style"},
+  "menu": [
+    {"label": "Head", "items": ["body/head", "body/ears", "body/eyes", "body/eyebrows", "body/mouths", "body/facial_hair", "body/hair"]},
+    {"label": "Body", "items": ["body/body", "body/arms", "body/legs", "body/markings"]},
+    {"label": "Clothing", "items": ["style/headwear", "style/tops", "style/outerwear", "style/gloves", "style/bottoms", "style/footwear"]},
+    {"label": "Accessories", "items": ["style/accessories"]}
+  ],
   "categories": [
     {"key": "body/body", "label": "Torso", "palettes": "skin", "required": true},
     {"key": "body/head", "label": "Head", "palettes": "skin", "required": true},
