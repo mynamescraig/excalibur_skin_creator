@@ -1292,8 +1292,14 @@ async function init() {
   try {
     [config, manifest] = await Promise.all([fetchJSON("config.json"), fetchJSON("manifest.json")]);
   } catch (err) {
-    console.error(err);
-    showError("Couldn't load <code>manifest.json</code>. Run <code>python tools/build_manifest.py</code> and serve the folder over http (not file://).");
+    // Details for whoever runs the site; players get the plain message below.
+    console.error("Skin Creator: couldn't load config.json / manifest.json. Locally, run "
+      + "`python tools/build_manifest.py` and serve the folder over http (not file://).", err);
+    showError(`<p class="error-title">The forge is cold</p>
+      <p>The skin creator couldn't load its parts. This usually clears up in a minute or two,
+      especially right after an update.</p>
+      <button type="button" class="error-retry">Try again</button>`);
+    $("#error .error-retry").addEventListener("click", () => location.reload());
     return;
   }
   tones = config.tones || C.DEFAULT_TONES;

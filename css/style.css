@@ -328,6 +328,14 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
   padding: 16px 20px; max-width: min(90vw, 52ch);
 }
 .error code { color: var(--gilt-bright); }
+.error p { margin: 0 0 12px; line-height: 1.45; }
+.error .error-title { font-family: var(--display); font-size: 22px; color: var(--gilt-bright); margin-bottom: 8px; }
+.error-retry {
+  font-family: var(--display); font-size: 17px; padding: 6px 16px; cursor: pointer;
+  background: var(--gilt); color: var(--umber-deep); border: 1px solid var(--gilt-bright);
+}
+.error-retry:hover { background: var(--gilt-bright); }
+.error-retry:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 3px; }
 
 /* ---------- small screens: stack stage, steps, options ---------- */
 @media (max-width: 1000px) {
