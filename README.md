@@ -25,8 +25,9 @@ All art lives in folders. Adding a part or palette means dropping in a PNG — n
   onto the character's current skin tone, in any part. Use them where a part needs skin, like
   hair shading the forehead: shadower colour 3 becomes skin colour 3, whatever the hair's palette.
 - Any other **coloured** (non-grey) pixel is kept as-is, so you can bake in fixed details.
-- **Slim arms:** add `<name>_slim.png` next to `<name>.png`. If a part has no slim
-  version, the classic file is used for both (fine for parts that don't touch the arms).
+- **Slim arms:** draw classic (4px) arms only. On the Slim model the arms are slimmed
+  automatically: each 4-wide face loses the column on the arm's outer side, the way
+  Maffhew slimmed Steve. To override that for one part, add `<name>_slim.png` next to it.
 - The file name becomes the display name: `long_braid.png` → "Long Braid".
 - Files or folders starting with `_` are ignored (handy for work-in-progress).
 
@@ -37,6 +38,9 @@ All art lives in folders. Adding a part or palette means dropping in a PNG — n
 - Palettes in a category's folder are offered first for that category's parts.
   The rest are shown under "More palettes".
 - The first palette alphabetically is the default for that category.
+
+Every colour row also offers **Base** (`assets/palettes/base.png`, set under `"basePalette"` in
+`config.json`), which leaves the part in its drawn greys.
 
 ### Shared palette sets — `assets/palettes/<set>/<name>.png`
 
@@ -58,8 +62,26 @@ Set `"linked": false` to let each category choose separately.
   skin tone until a specific palette is picked (on for the mouth).
 - `"position": {"min": -1, "max": 2}` adds a Position slider that moves the part up
   (negative) or down (positive) that many pixels inside the face (on for eyes).
-- Top-level `"fallbacks"`: images drawn when a category is empty, at that category's layer.
-  `assets/underwear.png` is drawn whenever nothing is picked under Bottoms.
+- Top-level `"music"`: optional background music, off until the player turns it on.
+  Put audio files (`.mp3` or `.ogg`; a few MB each) in `assets/music/` and list them:
+  ```json
+  "music": {
+    "volume": 0.35,
+    "tracks": [
+      {"file": "assets/music/tavern.mp3", "title": "Tavern Evening", "artist": "Some Composer",
+       "link": "https://example.com/where-you-got-it", "license": "Royalty-free"}
+    ]
+  }
+  ```
+  With no tracks the ♪ Music button stays hidden. Several tracks play in turn, starting
+  at a random one. The credit (title, artist, link, licence) shows while music plays.
+- Top-level `"menu"`: sections of the left-hand list and the categories in each, in order,
+  e.g. `{"label": "Head", "items": ["body/eyes", "body/hair"]}`. Only the menu changes:
+  folders and layer order stay as they are. Categories not listed go at the end.
+- Top-level `"fallbacks"`: drawn when a category is empty, at that category's layer. Either
+  `{"part": "<id>", "palette": "<id>"}` (one of the category's own parts) or `{"file": "..."}`.
+  Bottoms "None" shows the Underwear part in Linen; Underwear is also pickable in any colour.
+- `"randomExclude": ["<part id>"]` keeps parts out of the regular Randomise (Underwear).
 - `"shadowUnder": "body/eyes"` draws the part's shadower pixels beneath that category while
   the rest stays in place (eyebrows: brow on top of the eyes, its skin shadow underneath).
 - `"heterochromia": true` adds a tick box for a different colour on each eye. The split is
@@ -67,11 +89,15 @@ Set `"linked": false` to let each category choose separately.
 - `"sclera": true` adds a "Colour sclera" tick. Ticked, it adds a Sclera colour section; the eye
   whites (`#ff0000`, set under `"sclera"` at the top of `config.json`) take that palette's average colour.
 - `"mirror": true` adds a Mirror tick that flips the part left/right around the character (on for hair).
+- `"onTopTick": true` adds a "Show on top" tick per part: ticked, the part renders above everything,
+  including outer-layer parts such as beards that would otherwise cover it (on for accessories).
 - `"followsPosition": "body/eyes"` makes the part move up/down with that category (eyebrows follow the
   eyes; each brow follows its own eye). A tick on both panels turns this off.
 - `"sideSplit": true` adds a "Move each brow separately" tick that splits Position into right/left.
 - `"sidePart": true` adds a "Different … on each side" tick: the main grid picks the right side and a
   second grid picks the left (on for eyebrows).
+- Skin-tone parts get an "Individual skin tone" tick to stop following the shared tone. `"limbSides": "arms"`
+  / `"legs"` adds "Different tone for each side" (right and left limbs coloured separately).
 - `"shade": true` adds a Shade slider that moves the part lighter or darker along its
   palette (on for eyes, eyebrows, facial hair and accessories). It stops while the part still
   shows two tones, so a part never flattens into a single colour.
@@ -113,6 +139,7 @@ add images. Use `python tools/build_manifest.py --keep-placeholders` to skip tha
 | `index.html`, `css/style.css` | Page and styling (uses `Excalifont-Normal.otf`) |
 | `js/app.js` | UI: categories, part picker, palettes, preview, download |
 | `js/animate.js` | 3D preview idle + "checking itself out" reactions when a part is picked |
+| `js/pixelfx.js` | Pixelated effects: dithered backdrop lighting, thumbnail and gem shading sprites |
 | `js/compose.js` | Pixel logic: tone → palette mapping, layering, thumbnails |
 | `config.json` | Layer order, labels, required/multi flags, tone values |
 | `tools/build_manifest.py` | Scans the art folders and writes `manifest.json` |

@@ -219,6 +219,27 @@ export function mirrorSkin(src, slim = false) {
   return out;
 }
 
+// Texture areas of each limb (base + outer layer): [x, y, w, h].
+export const LIMB_RECTS = {
+  arms: { right: [[40, 16, 16, 16], [40, 32, 16, 16]], left: [[32, 48, 16, 16], [48, 48, 16, 16]] },
+  legs: { right: [[0, 16, 16, 16], [0, 32, 16, 16]], left: [[16, 48, 16, 16], [0, 48, 16, 16]] },
+};
+
+// Split a part into [right limb + everything else, left limb] for "arms" or "legs".
+export function splitLimbs(src, kind) {
+  const first = new Uint8ClampedArray(src);
+  const second = new Uint8ClampedArray(src.length);
+  for (const [rx, ry, rw, rh] of LIMB_RECTS[kind].left) {
+    for (let y = ry; y < ry + rh; y++) {
+      for (let x = rx; x < rx + rw; x++) {
+        const o = (y * SKIN_W + x) * 4;
+        for (let c = 0; c < 4; c++) { second[o + c] = src[o + c]; first[o + c] = 0; }
+      }
+    }
+  }
+  return [first, second];
+}
+
 // Standard "source over" alpha compositing of src onto dst (in place).
 export function compositeOver(dst, src) {
   for (let o = 0; o < dst.length; o += 4) {
@@ -243,9 +264,33 @@ export function compositeOver(dst, src) {
 export function composeSkin(layers, lut, fixed = null, key = null) {
   const out = new Uint8ClampedArray(SKIN_W * SKIN_H * 4);
   for (const layer of layers) {
-    compositeOver(out, recolor(layer.pixels, layer.palette, lut, layer.fixed || fixed, layer.shade || 0, key));
+    const px = recolor(layer.pixels, layer.palette, lut, layer.fixed || fixed, layer.shade || 0, key);
+    if (layer.onTop) clearOverlayAbove(out, px);
+    compositeOver(out, px);
   }
   return out;
+}
+
+// Each base-layer region and the outer (second) layer that sits over it: [x, y, w, h, dx, dy].
+const OVERLAY_OF = [
+  [0, 0, 32, 16, 32, 0],     // head -> hat
+  [16, 16, 24, 16, 0, 16],   // body -> jacket
+  [40, 16, 16, 16, 0, 16],   // right arm -> right sleeve
+  [0, 16, 16, 16, 0, 16],    // right leg -> right trouser
+  [32, 48, 16, 16, 16, 0],   // left arm -> left sleeve
+  [16, 48, 16, 16, -16, 0],  // left leg -> left trouser
+];
+// The outer layer always renders above the base layer in Minecraft, whatever order it
+// was drawn in. For "on top" parts (accessories), clear the outer-layer pixels that sit
+// over the part's base-layer pixels, so nothing drawn earlier can cover it.
+function clearOverlayAbove(out, px) {
+  for (const [x0, y0, w, h, dx, dy] of OVERLAY_OF) {
+    for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) {
+      if (!px[(y * SKIN_W + x) * 4 + 3]) continue;
+      const o = ((y + dy) * SKIN_W + x + dx) * 4;
+      out[o] = out[o + 1] = out[o + 2] = out[o + 3] = 0;
+    }
+  }
 }
 
 // ---- Flat front view (16x32) used for part thumbnails ----
@@ -293,4 +338,39 @@ export function frontView(skin, slim = false) {
 export function hasVisiblePixels(rgba) {
   for (let o = 3; o < rgba.length; o += 4) if (rgba[o] !== 0) return true;
   return false;
+}
+
+// ---------- classic → slim arms ----------
+// Slim (3px) arms from a classic (4px) texture, so parts don't need a separate _slim
+// file. Matches Maffhew's hand-slimmed Steve: every 4-wide face (top, bottom, front,
+// back) loses its column on the outer side of the arm, and the faces behind it shift
+// left. The 4-wide side faces are kept whole. Applies to both the base and sleeve layers.
+const ARM_ORIGINS = [
+  { x: 40, y: 16, side: "right" }, { x: 40, y: 32, side: "right" },   // right arm, sleeve
+  { x: 32, y: 48, side: "left" }, { x: 48, y: 48, side: "left" },     // left arm, sleeve
+];
+export function classicToSlim(src) {
+  const out = new Uint8ClampedArray(src);
+  const px = (buf, x, y) => (y * SKIN_W + x) * 4;
+  const copy = (sx, sy, dx, dy) => { const s = px(src, sx, sy), d = px(out, dx, dy); for (let k = 0; k < 4; k++) out[d + k] = src[s + k]; };
+  const clear = (x, y) => { const d = px(out, x, y); out[d] = out[d + 1] = out[d + 2] = out[d + 3] = 0; };
+  for (const { x: ox, y: oy, side } of ARM_ORIGINS) {
+    const outerFirst = side === "right";            // right arm's outer edge is column 0
+    const keep = (drop) => [0, 1, 2, 3].filter((c) => c !== drop);
+    const dropTop = outerFirst ? 0 : 3, dropFront = outerFirst ? 0 : 3, dropBack = outerFirst ? 3 : 0;
+    for (let x = ox; x < ox + 16; x++) for (let y = oy; y < oy + 16; y++) clear(x, y);
+    for (let y = 0; y < 4; y++) {                      // top (classic 4-7 → 4-6), bottom (8-11 → 7-9)
+      keep(dropTop).forEach((c, i) => {
+        copy(ox + 4 + c, oy + y, ox + 4 + i, oy + y);
+        copy(ox + 8 + c, oy + y, ox + 7 + i, oy + y);
+      });
+    }
+    for (let y = 4; y < 16; y++) {
+      for (let c = 0; c < 4; c++) copy(ox + c, oy + y, ox + c, oy + y);          // outer/inner side, unchanged
+      keep(dropFront).forEach((c, i) => copy(ox + 4 + c, oy + y, ox + 4 + i, oy + y)); // front 4-7 → 4-6
+      for (let c = 0; c < 4; c++) copy(ox + 8 + c, oy + y, ox + 7 + c, oy + y);  // side 8-11 → 7-10
+      keep(dropBack).forEach((c, i) => copy(ox + 12 + c, oy + y, ox + 11 + i, oy + y)); // back 12-15 → 11-13
+    }
+  }
+  return out;
 }

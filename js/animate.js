@@ -3,7 +3,7 @@
 // routine layered on top whenever react() is called. Each routine:
 //   1. notices  — a quick dip-and-pop, like a double take
 //   2. inspects — looks at the body area that changed and works through it
-//   3. finishes — a random flourish (hop, nod, fist pump, spin… or nothing)
+//   3. finishes — a random flourish (hop, nod, cheer, wave, spin… or nothing)
 // A final guard pass keeps limbs and head from clipping into each other.
 //
 // Pose keys are offsets added to the idle pose (radians, except bob = pixels):
@@ -39,7 +39,7 @@ const out = (side) => side; // outward roll sign for that side's arm (l +, r -)
 // p.side picks which side it starts with, p.amp scales movement, p.zip speeds wiggles.
 
 const ROUTINES = {
-  // Hair / headwear: look up, scan side to side, tip it with one hand then the other.
+  // Hair / headwear: look up, scan side to side, reach up from the side to adjust it.
   checkHead: {
     dur: 2.4,
     pose: (u, s, { side, amp, zip }) => {
@@ -49,12 +49,12 @@ const ROUTINES = {
       return {
         headX: -0.32 * w,
         headY: 0.18 * Math.sin(TAU * u * 1.5) * w,
-        headZ: 0.2 * side * Math.sin(TAU * u) * w,
-        [arm(side, "X")]: -2.75 * amp * h1,
-        [arm(side, "Z")]: (0.5 + 0.12 * Math.sin(s * 15 * zip)) * out(side) * h1,
+        headZ: 0.06 * side * Math.sin(TAU * u) * w,
+        [arm(side, "Z")]: (2.25 * amp + 0.1 * Math.sin(s * 15 * zip)) * out(side) * h1,
+        [arm(side, "X")]: -0.45 * h1,
         [arm(side, "Y")]: 0.5 * Math.sin(s * 10 * zip) * h1,
-        [arm(-side, "X")]: -2.75 * amp * h2,
-        [arm(-side, "Z")]: (0.5 + 0.12 * Math.sin(s * 15 * zip + 2)) * out(-side) * h2,
+        [arm(-side, "Z")]: (2.25 * amp + 0.1 * Math.sin(s * 15 * zip + 2)) * out(-side) * h2,
+        [arm(-side, "X")]: -0.45 * h2,
         [arm(-side, "Y")]: 0.5 * Math.sin(s * 10 * zip + 1) * h2,
       };
     },
@@ -208,13 +208,22 @@ const FINISHERS = {
     lArmZ: 0.4 * Math.sin(Math.PI * f), rArmZ: -0.4 * Math.sin(Math.PI * f),
   }),
   nod: (f) => ({ headX: 0.3 * Math.abs(Math.sin(f * TAU)) * (1 - f) }),
-  pump: (f, { side }) => {
-    const w = pop(f, 0, 1, 0.25);
+  // Both arms flung up and out to the sides in a V, with a bounce.
+  cheer: (f) => {
+    const w = pop(f, 0, 1, 0.22);
     return {
-      [arm(side, "X")]: -2.9 * w,
-      [arm(side, "Z")]: 0.35 * out(side) * w,
-      bob: 0.8 * Math.sin(Math.PI * f),
-      headX: -0.2 * w,
+      lArmZ: 2.35 * w, rArmZ: -2.35 * w,
+      lArmX: -0.25 * w, rArmX: -0.25 * w,
+      bob: 1.1 * Math.abs(Math.sin(Math.PI * 2 * f)) * w,
+    };
+  },
+  // One arm raised out to the side, waving.
+  wave: (f, { side }) => {
+    const w = pop(f, 0, 1, 0.2);
+    return {
+      [arm(side, "Z")]: (2.3 + 0.3 * Math.sin(f * TAU * 2.5)) * out(side) * w,
+      [arm(side, "X")]: -0.2 * w,
+      headZ: 0.12 * side * w,
     };
   },
   spin: (f, { side }) => ({
@@ -222,7 +231,7 @@ const FINISHERS = {
     lArmZ: 0.5 * Math.sin(Math.PI * f), rArmZ: -0.5 * Math.sin(Math.PI * f),
   }),
 };
-const FINISH_WEIGHTS = { hop: 3, nod: 2, pump: 2, spin: 1, none: 2 };
+const FINISH_WEIGHTS = { hop: 3, nod: 2, cheer: 2, wave: 2, spin: 1, none: 2 };
 const FINISH_DUR = 0.6;
 const INTRO_DUR = 0.28;
 
@@ -266,7 +275,7 @@ function guard(p) {
   for (const [x, z, sign] of [["lArmX", "lArmZ", 1], ["rArmX", "rArmZ", -1]]) {
     let r = ((-p[x]) % TAU + TAU) % TAU;   // 0..TAU, handles windmilling
     if (r > Math.PI) r = TAU - r;          // behind the body mirrors in front
-    highest = Math.max(highest, r);
+    highest = Math.max(highest, r, Math.max(0, p[z] * sign));   // forward or sideways raise
     const min = minOutward(r);
     if (p[z] * sign < min) p[z] = min * sign;
   }
