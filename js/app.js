@@ -119,6 +119,28 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 window.addEventListener("pageshow", (e) => { if (e.persisted) redrawAll(); });
 document.addEventListener("contextrestored", redrawAll, true);   // 2D canvases (Chrome 99+)
 
+// A page left open keeps running the code it loaded with, even after a new version goes
+// live. Check now and then (and whenever an image fails, often a sign of a fresh deploy)
+// and offer a refresh; the character is saved locally, so nothing is lost.
+let updateShown = false, lastUpdateCheck = 0;
+async function checkForUpdate() {
+  const built = manifest?.build;
+  if (!built || updateShown || Date.now() - lastUpdateCheck < 30000) return;
+  lastUpdateCheck = Date.now();
+  try {
+    const live = await fetchJSON("manifest.json");
+    if (live.build && live.build !== built) showUpdateNotice();
+  } catch { /* offline: try again later */ }
+}
+function showUpdateNotice() {
+  updateShown = true;
+  const btn = el("button", { type: "button", class: "update-refresh", on: { click: () => location.reload() } }, "Refresh");
+  document.body.append(el("div", { class: "update-notice", role: "status" },
+    el("span", {}, "The skin creator has been updated."), btn));
+}
+setInterval(checkForUpdate, 5 * 60 * 1000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkForUpdate(); });
+
 // After a failed load, redraw a little later so the missing piece comes back on its
 // own (backing off: 1.5s, 3s, 6s ... up to 5 tries until a load succeeds again).
 let retryTimer = null, retryCount = 0;
@@ -134,6 +156,7 @@ function loadImageData(path) {
         console.warn("Could not load image (will retry)", path, err);
         if (imageCache.get(path) === job) imageCache.delete(path);
         scheduleRetryRedraw();
+        checkForUpdate();
       } else retryCount = 0;
       return im;
     });

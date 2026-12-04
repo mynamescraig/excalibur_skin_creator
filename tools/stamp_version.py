@@ -24,4 +24,12 @@ for js in (ROOT / "js").glob("*.js"):
     src = re.sub(r'(from\s+"\./[^"?]+\.js)"', rf'\1?v={VERSION}"', src)
     js.write_text(src, encoding="utf-8")
 
+# manifest.json: record the build, so open pages can tell a newer version went live
+import json
+manifest = ROOT / "manifest.json"
+if manifest.exists():
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["build"] = VERSION
+    manifest.write_text(json.dumps(data, indent=1), encoding="utf-8")
+
 print(f"stamped version {VERSION}")

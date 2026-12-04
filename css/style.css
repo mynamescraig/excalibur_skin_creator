@@ -340,6 +340,20 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
 .error-retry:hover { background: var(--gilt-bright); }
 .error-retry:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 3px; }
 
+/* "Updated, refresh?" notice for pages left open across a deploy */
+.update-notice {
+  position: fixed; z-index: 20; left: 50%; top: 12px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 14px; width: max-content; max-width: calc(100vw - 24px);
+  padding: 10px 12px 10px 16px; background: #382a25; color: var(--bone);
+  border: 1px solid var(--gilt); box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.45);
+  font-size: 16px;
+}
+.update-refresh {
+  font-family: var(--display); font-size: 16px; padding: 5px 14px; cursor: pointer; flex: none;
+  background: var(--gilt); color: var(--umber-deep); border: 1px solid var(--gilt-bright);
+}
+.update-refresh:hover { background: var(--gilt-bright); }
+
 /* ---------- small screens: stack stage, steps, options ---------- */
 @media (max-width: 1000px) {
   /* One column: title, model, step chips, options; a compact action bar fixed to the bottom. */
