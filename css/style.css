@@ -382,7 +382,6 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
   .bottombar-right { width: 100%; margin-left: 0; gap: 8px; }
   .bottombar-right .btn-accept { flex: 1; }
   .seg-btn { padding: 6px 9px; font-size: 15px; }
-  .arms-word { display: none; }
   .drag-hint { display: none; }
   .bottombar-right .hint { display: none; }
   .btn-accept { padding: 8px 14px; font-size: 17px; box-shadow: 0 0 0 2px rgba(20,16,12,.9), 0 0 0 3px var(--gilt); }

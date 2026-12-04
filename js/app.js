@@ -1053,7 +1053,7 @@ function paletteLabel(ref) {
   return findPalette(ref)?.name ?? "";
 }
 
-// Classic/Slim switch inside the Arms tab, mirroring the one in the bottom bar.
+// Classic/Slim arm width: lives in the Arms tab.
 function armWidthControl() {
   const seg = el("div", { class: "seg", role: "group", "aria-label": "Arm width" });
   for (const [model, label] of [["classic", "Classic (4px)"], ["slim", "Slim (3px)"]]) {
@@ -1382,7 +1382,6 @@ async function init() {
   if (!state.active) state.active = (cats.find((c) => c.parts.length) || cats[0])?.key ?? null;
 
   for (const b of document.querySelectorAll("[data-view]")) b.addEventListener("click", () => setView(b.dataset.view));
-  for (const b of document.querySelectorAll("[data-model]")) b.addEventListener("click", () => setModel(b.dataset.model));
   $("#btn-download").addEventListener("click", download);
   $("#btn-random").addEventListener("click", randomise);
   $("#btn-reset").addEventListener("click", reset);
