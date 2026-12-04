@@ -72,6 +72,8 @@ Set `"linked": false` to let each category choose separately.
 - `"sideSplit": true` adds a "Move each brow separately" tick that splits Position into right/left.
 - `"sidePart": true` adds a "Different … on each side" tick: the main grid picks the right side and a
   second grid picks the left (on for eyebrows).
+- Skin-tone parts get an "Own skin tone" tick to stop following the shared tone. `"limbSides": "arms"`
+  / `"legs"` adds "Different tone for each side" (right and left limbs coloured separately).
 - `"shade": true` adds a Shade slider that moves the part lighter or darker along its
   palette (on for eyes, eyebrows, facial hair and accessories). It stops while the part still
   shows two tones, so a part never flattens into a single colour.
@@ -113,6 +115,7 @@ add images. Use `python tools/build_manifest.py --keep-placeholders` to skip tha
 | `index.html`, `css/style.css` | Page and styling (uses `Excalifont-Normal.otf`) |
 | `js/app.js` | UI: categories, part picker, palettes, preview, download |
 | `js/animate.js` | 3D preview idle + "checking itself out" reactions when a part is picked |
+| `js/pixelfx.js` | Pixelated effects: dithered backdrop lighting, thumbnail and gem shading sprites |
 | `js/compose.js` | Pixel logic: tone → palette mapping, layering, thumbnails |
 | `config.json` | Layer order, labels, required/multi flags, tone values |
 | `tools/build_manifest.py` | Scans the art folders and writes `manifest.json` |
