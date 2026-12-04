@@ -2,8 +2,11 @@
 // (config.json "music"). Off until the player turns it on; browsers won't play sound
 // before a tap anyway. The choice is remembered, and a remembered "on" resumes on the
 // first tap of the next visit. Each track's credit is shown while it plays.
+// The listening position is remembered too, so the next visit carries on where the
+// last one left off instead of starting a long mix from the beginning.
 
 const PREF_KEY = "excalibur-skin-creator:music";
+const POS_KEY = "excalibur-skin-creator:music-position";
 
 export function initMusic(cfg, { versioned = (p) => p } = {}) {
   const tracks = (cfg?.tracks || []).filter((t) => t && t.file);
@@ -17,6 +20,24 @@ export function initMusic(cfg, { versioned = (p) => p } = {}) {
   try { wanted = localStorage.getItem(PREF_KEY) === "on"; } catch { /* storage blocked */ }
 
   const remember = (v) => { try { localStorage.setItem(PREF_KEY, v ? "on" : "off"); } catch { /* fine */ } };
+
+  // Where we are: { file, time }. Saved every few seconds while playing and when the
+  // page is hidden or closed.
+  let lastSaved = 0;
+  function savePosition(force = false) {
+    if (!audio || !tracks[index]) return;
+    const now = Date.now();
+    if (!force && now - lastSaved < 5000) return;
+    lastSaved = now;
+    try { localStorage.setItem(POS_KEY, JSON.stringify({ file: tracks[index].file, time: Math.floor(audio.currentTime) })); } catch { /* fine */ }
+  }
+  function savedPosition() {
+    try {
+      const p = JSON.parse(localStorage.getItem(POS_KEY) || "null");
+      const i = p ? tracks.findIndex((t) => t.file === p.file) : -1;
+      return i >= 0 ? { index: i, time: Math.max(0, Number(p.time) || 0) } : null;
+    } catch { return null; }
+  }
 
   function showCredit(t) {
     credit.replaceChildren();
@@ -52,10 +73,19 @@ export function initMusic(cfg, { versioned = (p) => p } = {}) {
   function ensureAudio() {
     if (audio) return;
     audio = new Audio();
-    audio.preload = "auto";
+    audio.preload = "metadata";          // long mixes stream as they play, not all at once
     audio.loop = tracks.length === 1;
-    audio.addEventListener("ended", () => { load(index + 1); if (on) audio.play().catch(() => {}); });
-    load(Math.floor(Math.random() * tracks.length));
+    audio.addEventListener("ended", () => { load(index + 1); savePosition(true); if (on) audio.play().catch(() => {}); });
+    audio.addEventListener("timeupdate", () => savePosition());
+    audio.addEventListener("pause", () => savePosition(true));
+    const saved = savedPosition();
+    if (saved) {
+      load(saved.index);
+      // Jump back to where they were, unless that was the very end (then start over).
+      audio.addEventListener("loadedmetadata", () => {
+        if (saved.time > 0 && saved.time < audio.duration - 5) audio.currentTime = saved.time;
+      }, { once: true });
+    } else load(Math.floor(Math.random() * tracks.length));
   }
 
   function render() {
@@ -101,8 +131,9 @@ export function initMusic(cfg, { versioned = (p) => p } = {}) {
   // Quiet while the tab is in the background; pick up again on return.
   document.addEventListener("visibilitychange", () => {
     if (!audio || !on) return;
-    if (document.hidden) audio.pause(); else audio.play().catch(() => {});
+    if (document.hidden) { savePosition(true); audio.pause(); } else audio.play().catch(() => {});
   });
+  window.addEventListener("pagehide", () => { if (audio && on) savePosition(true); });
 
   render();
 }
