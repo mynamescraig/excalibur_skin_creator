@@ -264,9 +264,33 @@ export function compositeOver(dst, src) {
 export function composeSkin(layers, lut, fixed = null, key = null) {
   const out = new Uint8ClampedArray(SKIN_W * SKIN_H * 4);
   for (const layer of layers) {
-    compositeOver(out, recolor(layer.pixels, layer.palette, lut, layer.fixed || fixed, layer.shade || 0, key));
+    const px = recolor(layer.pixels, layer.palette, lut, layer.fixed || fixed, layer.shade || 0, key);
+    if (layer.onTop) clearOverlayAbove(out, px);
+    compositeOver(out, px);
   }
   return out;
+}
+
+// Each base-layer region and the outer (second) layer that sits over it: [x, y, w, h, dx, dy].
+const OVERLAY_OF = [
+  [0, 0, 32, 16, 32, 0],     // head -> hat
+  [16, 16, 24, 16, 0, 16],   // body -> jacket
+  [40, 16, 16, 16, 0, 16],   // right arm -> right sleeve
+  [0, 16, 16, 16, 0, 16],    // right leg -> right trouser
+  [32, 48, 16, 16, 16, 0],   // left arm -> left sleeve
+  [16, 48, 16, 16, -16, 0],  // left leg -> left trouser
+];
+// The outer layer always renders above the base layer in Minecraft, whatever order it
+// was drawn in. For "on top" parts (accessories), clear the outer-layer pixels that sit
+// over the part's base-layer pixels, so nothing drawn earlier can cover it.
+function clearOverlayAbove(out, px) {
+  for (const [x0, y0, w, h, dx, dy] of OVERLAY_OF) {
+    for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) {
+      if (!px[(y * SKIN_W + x) * 4 + 3]) continue;
+      const o = ((y + dy) * SKIN_W + x + dx) * 4;
+      out[o] = out[o + 1] = out[o + 2] = out[o + 3] = 0;
+    }
+  }
 }
 
 // ---- Flat front view (16x32) used for part thumbnails ----

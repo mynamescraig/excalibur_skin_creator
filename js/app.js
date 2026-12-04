@@ -237,7 +237,7 @@ async function composeSelection(sel) {
       main = rest;
     }
     if (!byCat.has(cat.key)) byCat.set(cat.key, []);
-    byCat.get(cat.key).push({ pixels: main, palette, shade, fixed });
+    byCat.get(cat.key).push({ pixels: main, palette, shade, fixed, onTop: !!catConfig(cat.key).onTop });
   }
   // Fallback layers: e.g. underwear whenever nothing is picked under Bottoms.
   for (const fb of config.fallbacks || []) {
