@@ -1033,11 +1033,25 @@ function paletteLabel(ref) {
   return findPalette(ref)?.name ?? "";
 }
 
+// Classic/Slim switch inside the Arms tab, mirroring the one in the bottom bar.
+function armWidthControl() {
+  const seg = el("div", { class: "seg", role: "group", "aria-label": "Arm width" });
+  for (const [model, label] of [["classic", "Classic (4px)"], ["slim", "Slim (3px)"]]) {
+    seg.append(el("button", {
+      type: "button", class: "seg-btn" + (state.model === model ? " active" : ""), "data-model": model,
+      on: { click: () => setModel(model) },
+    }, label));
+  }
+  return el("div", { class: "arm-width" },
+    el("div", { class: "palettes-head" }, el("h3", {}, "Arm width")), seg);
+}
+
 function renderPalettes() {
   const box = $("#palettes");
   box.replaceChildren();
   const cat = catByKey.get(state.active);
   if (!cat || !cat.parts.length) return;
+  if (cat.limbSides === "arms") box.append(armWidthControl());
   const item = focusedItem(cat.key);
   if (!item) {
     box.append(el("p", { class: "hint" }, "Choose a part to pick its colour."));
