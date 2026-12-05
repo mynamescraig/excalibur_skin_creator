@@ -1355,10 +1355,13 @@ function setupViewer() {
     viewer.animation = motion.animation;
     // The legs overlap slightly (skinview3d puts them at x = ±1.9), so along that strip
     // their front, back and bottom faces share a plane and flicker ("z-fighting"), as in
-    // vanilla. Making the right leg 1% larger, all of it including the trouser layer,
-    // pushes its faces a hair outside the left leg's, so it always draws in front.
-    // Scaling is around the hip, so the leg only grows about 0.1 px longer.
-    viewer.playerObject.skin.rightLeg.scale.set(1.01, 1.01, 1.01);
+    // vanilla. Break the tie on the right leg without changing how big it looks: the skin
+    // layer moves 0.02 px forward and down (same size), and the trouser layer grows 0.4%
+    // from its own centre (about 0.02 px per side).
+    const leg = viewer.playerObject.skin.rightLeg;
+    leg.innerLayer.position.z += 0.02;
+    leg.innerLayer.position.y -= 0.02;
+    leg.outerLayer.scale.set(1.004, 1.004, 1.004);
     viewer.zoom = FOCUS.full.zoom;
     viewer.controls.enablePan = false;
     viewer.controls.minDistance = 14;
