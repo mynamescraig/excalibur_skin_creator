@@ -1064,6 +1064,8 @@ function customPaletteControls(item) {
 function openPaletteMaker(existing) {
   openMaker({
     existing, count: (paletteCats[CUSTOM_SET] || []).length, swatch: swatchIcon,
+    // colours the creator watches for in the art (eye-white key, shadower blues)
+    isProtected: (packed) => !!(fixedColors?.has(packed) || shadowerSlots?.has(packed)),
     onSave: (p) => {
       const list = loadCustom();
       const at = list.findIndex((x) => x.id === p.id);
