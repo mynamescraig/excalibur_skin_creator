@@ -3,8 +3,8 @@
 Pieces live in assets/program/frame/: four 4x4 corners, plus two edge strips:
   inbetween_horizon.png  its right column is the bottom edge (top edge = flipped)
   inbetween_side.png     its top row is the left edge (right edge = mirrored)
-  border_cuts.png        1x2 cut (dark over light), run across the top one row below the screws,
-                         as on Excalibur's generic54; flipped, across the bottom one row above them
+  border_cuts.png        1x2 cut (dark over light), run across the bottom one row above the screws,
+                         as on Excalibur's generic54; flipped, across the top one row below them
 The result is an 11x11 nine-slice image (5px corners, 1px edges, 1px centre) that
 css/style.css draws with border-image (5 art px wide, over a 4 art px border). Re-run after editing a piece:
     python tools/build_frame.py
@@ -45,15 +45,16 @@ def main():
     out.paste(load("corner_down_left"), (0, n - C))
     out.paste(load("corner_down_right"), (n - C, n - C))
 
-    # the cuts: dark row then light row, one row in from the screws' bottom edge, running from
-    # side to side (through the stretched edge, so all the way across); flipped at the bottom.
+    # the cuts, one row in from the screws, running from side to side (through the stretched edge,
+    # so all the way across): lit from outside, so the top one has its light row on top and the
+    # bottom one (border_cuts.png as drawn) its light row at the bottom.
     # Only plain body pixels are changed, so the screws (and their highlight) stay as drawn.
     cut = SRC / "border_cuts.png"
     if cut.exists():
         down = Image.open(cut).convert("RGBA")
         up = ImageOps.flip(down)
         for x in range(1, n - 1):
-            for piece, y0 in ((down, 3), (up, n - 5)):     # below the top screws / above the bottom ones
+            for piece, y0 in ((up, 3), (down, n - 5)):     # below the top screws / above the bottom ones
                 for j in range(piece.height):
                     p = piece.getpixel((0, j))
                     if p[3] and out.getpixel((x, y0 + j)) == centre:
