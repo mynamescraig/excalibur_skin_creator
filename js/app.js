@@ -282,7 +282,31 @@ function sideOffsets(sel, key) {
   return [r, split ? (item.offset2 ?? r) : r];
 }
 
+// Skin tone per body area. A body part with its own ("Individual") skin tone passes it
+// on to whatever follows the skin tone on top of it: ears and a skin-coloured mouth on
+// an orange head turn orange, and shadower pixels take that part's tone too. Returns
+// null when every area uses the shared tone (nothing to change).
+async function skinRegions(sel) {
+  const areas = config.skinRegions;
+  if (!areas) return null;
+  const own = (key) => selOf(key, sel).find((i) => i.ownTone) || null;
+  const head = own(areas.head), torso = own(areas.torso), arms = own(areas.arms), legs = own(areas.legs);
+  if (!head && !torso && !arms && !legs) return null;
+  const left = (item) => (item && item.sideTones && item.palL !== undefined ? item.palL : item?.pal);
+  const refs = [null, head?.pal, torso?.pal, arms?.pal, left(arms), legs?.pal, left(legs)];
+  const palettes = await Promise.all(refs.map((r) => (r ? paletteColors(r) : null)));
+  return { map: C.skinRegionMap, palettes };
+}
+const SKIN_SET = () => config.shadower?.follows || "skin";
+// Does this item's colour come from the shared skin tone (rather than its own pick)?
+function followsSkin(cat, item) {
+  if (item.pal?.follow === SKIN_SET()) return true;
+  const base = Object.values(config.skinRegions || {});
+  return paletteSet(cat.key) === SKIN_SET() && isLinked(cat.key) && !item.ownTone && !base.includes(cat.key);
+}
+
 async function composeSelection(sel) {
+  const regions = await skinRegions(sel);
   const jobs = [];
   for (const cat of cats) {
     for (const item of selOf(cat.key, sel)) {
@@ -347,7 +371,8 @@ async function composeSelection(sel) {
       main = rest;
     }
     if (!byCat.has(cat.key)) byCat.set(cat.key, []);
-    byCat.get(cat.key).push({ pixels: main, palette, shade, fixed, onTop: !!(cat.onTopTick && item.onTop) });
+    byCat.get(cat.key).push({ pixels: main, palette, shade, fixed, onTop: !!(cat.onTopTick && item.onTop),
+      regions: regions && followsSkin(cat, item) ? regions : null });
   }
   // Fallback layers: e.g. underwear whenever nothing is picked under Bottoms.
   for (const fb of config.fallbacks || []) {
@@ -367,7 +392,7 @@ async function composeSelection(sel) {
   }
   // Shadower pixels in any part become the character's current skin tone, slot for slot.
   const key = shadowerSlots
-    ? { slots: shadowerSlots, colors: await paletteColors({ follow: config.shadower.follows }) }
+    ? { slots: shadowerSlots, colors: await paletteColors({ follow: config.shadower.follows }), regions }
     : null;
   return C.composeSkin(layers, lut, fixedColors, key);
 }
