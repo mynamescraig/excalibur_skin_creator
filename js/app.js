@@ -611,7 +611,9 @@ async function randomise() {
   await Promise.all(limbLater.map(async ([cat, item, curated]) => {
     const px = await partPixels(findPart(cat, item.part));
     if (!px) return;
-    const range = cat.limbPosition ? C.limbShiftRange(px) : null;
+    // categories with "randomPosition": false (gloves) stay where they're drawn unless it's True random
+    const keep = curated && catConfig(cat.key).randomPosition === false;
+    const range = cat.limbPosition && !keep ? C.limbShiftRange(px) : null;
     const spot = () => (range ? randInt(range.min, range.max) : 0);
     item.limbOffset = spot();
     if (cat.limbSides0 && Object.keys(C.oneSidedLimbs(px)).length) {

@@ -37,7 +37,7 @@
     {"key": "style/footwear", "label": "Footwear", "palettes": "clothing"},
     {"key": "style/tops", "label": "Tops", "palettes": "clothing"},
     {"key": "style/belts", "label": "Belts", "palettes": "clothing", "shadowFromBelow": true},
-    {"key": "style/gloves", "label": "Gloves", "palettes": "clothing", "limbOptions": true},
+    {"key": "style/gloves", "label": "Gloves", "palettes": "clothing", "limbOptions": true, "randomPosition": false},
     {"key": "style/outerwear", "label": "Outerwear", "palettes": "clothing"},
     {"key": "body/hair", "label": "Hair", "mirror": true, "shadowUnder": "body/eyes", "layers": {"highlights": {"label": "Highlights", "start": "lightest"}, "temples": {"label": "Temples", "start": "greyest"}}},
     {"key": "style/headwear", "label": "Headwear", "palettes": "clothing"},
