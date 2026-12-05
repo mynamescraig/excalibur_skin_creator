@@ -355,7 +355,7 @@ export async function startScene(opts, viewer, stage) {
   // full screen sharpness at rest (high-DPI screens included, up to 2x)
   const maxRatio = () => Math.min(window.devicePixelRatio || 1, opts.maxPixelRatio ?? 2);
   let scale = 1;            // drops while frames are slow, back to 1 when they're quick
-  let lastKey = "", lastDrawn = 0, lastChange = 0, drawnScale = 1, avg = 16;
+  let lastKey = "", lastWorld = "", lastDrawn = 0, lastChange = 0, drawnScale = 1, avg = 16;
   const proj = new Float32Array(16);
 
   function frame(now) {
@@ -366,21 +366,28 @@ export async function startScene(opts, viewer, stage) {
     const W = window.innerWidth, H = window.innerHeight;
     const r = rect;
     const hNow = nowHours();
-    const key = `${Math.floor(hNow * 180)}|${lanternOn.toFixed(3)}|${lanternPos.map((v) => v.toFixed(1)).join(",")}|${W}x${H}@${window.devicePixelRatio}|${r.left},${r.top},${r.width},${r.height}|${cam.fov}|${cam.matrixWorldInverse.elements.join(",")}`;
-    const moved = key !== lastKey;
-    if (moved) { lastKey = key; lastChange = now; }
+    // Two kinds of change: the camera or layout (dragging: may draw at lower resolution for
+    // speed), and the world itself (time passing, the lantern swinging at night: always drawn
+    // sharp, at most 15 times a second).
+    const camKey = `${W}x${H}@${window.devicePixelRatio}|${r.left},${r.top},${r.width},${r.height}|${cam.fov}|${cam.matrixWorldInverse.elements.join(",")}`;
+    const worldKey = `${Math.floor(hNow * 180)}|${lanternOn.toFixed(2)}` +
+      (lanternOn > 0 ? `|${lanternPos.map((v) => v.toFixed(1)).join(",")}` : "");
+    const moved = camKey !== lastKey;
+    if (moved) { lastKey = camKey; lastChange = now; }
+    const changed = worldKey !== lastWorld && now - lastDrawn > 66;
     // still: one sharp redraw once the camera has rested a moment
-    const settle = !moved && drawnScale < 1 && now - lastChange > 250;
-    if (!moved && !settle) return;
+    const settle = !moved && drawnScale < 1 && now - lastChange > 200;
+    if (!moved && !changed && !settle) return;
+    lastWorld = worldKey;
 
-    // frame-time based resolution while moving
+    // frame-time based resolution, only while the camera moves
     if (moved && now - lastDrawn < 100) {
       avg = avg * 0.8 + (now - lastDrawn) * 0.2;
-      if (avg > 24) scale = Math.max(0.45, scale * 0.9);
-      else if (avg < 18) scale = Math.min(1, scale * 1.04);
+      if (avg > 26) scale = Math.max(0.6, scale * 0.92);
+      else if (avg < 18) scale = Math.min(1, scale * 1.05);
     }
     lastDrawn = now;
-    const use = settle ? 1 : scale;
+    const use = moved ? scale : 1;
     drawnScale = use;
     const ratio = maxRatio() * use;
     const cw = Math.max(1, Math.round(W * ratio)), ch = Math.max(1, Math.round(H * ratio));
@@ -469,7 +476,7 @@ export async function startScene(opts, viewer, stage) {
       if (!enabled) restoreCharacter();
       lastKey = "";
     },
-    redraw() { lastKey = ""; },
+    redraw() { lastWorld = ""; },
   };
 }
 
