@@ -13,8 +13,8 @@
 // character (like a game camera), and goes back out when there's room.
 // Add ?scenestats to the address to see frame rate, resolution and what's drawn.
 
-import { decodePNG } from "./png.js";
-import { createSky, createClouds, createVignette, skyColours } from "./sky.js";
+import { decodePNG } from "./png.js?v=--help";
+import { createSky, createClouds, createVignette, skyColours } from "./sky.js?v=--help";
 
 const VERT = `#version 300 es
 layout(location = 0) in vec3 aPos;
@@ -262,13 +262,19 @@ export async function startScene(opts, viewer, stage) {
     const col = skyColours(nowHours(), skyBase);
     const day = Math.max(...col.tint);
     // ambient and camera light follow the daylight (and its colour)
-    viewer.globalLight.intensity = lights.ambient * (0.25 + 0.75 * day);
-    viewer.globalLight.color.setRGB(...col.tint.map((v) => v / day));
-    viewer.cameraLight.intensity = lights.camera * (0.3 + 0.7 * day);
     // lantern: raised when it gets dark, lowered at daybreak
     const want = col.b < 0.45 ? 1 : 0;
     lanternOn += (want - lanternOn) * 0.06;
     if (Math.abs(want - lanternOn) < 0.002) lanternOn = want;
+    // Minecraft lights a mob evenly by the brightest light where it stands, so a held
+    // lantern lights the whole character warmly: daylight plus the lantern's block light
+    const sky = 0.25 + 0.75 * day, lamp = (lantern ? lanternOn : 0) * 0.65;
+    const rgb = col.tint.map((v, i) => Math.min(1.15, (v / day) * sky + WARM_RGB[i] * lamp));
+    viewer.globalLight.intensity = lights.ambient;
+    viewer.globalLight.color.setRGB(...rgb);
+    viewer.cameraLight.intensity = lights.camera * Math.max(0.3 + 0.7 * day, 0.8 * lamp);
+    const ccol = new Array(3).fill(0).map((_, i) => 1 + (WARM_RGB[i] - 1) * Math.min(1, lamp / Math.max(sky, 0.01)) * 0.7);
+    viewer.cameraLight.color.setRGB(...ccol);
     if (lantern) lanternPos = lantern.update(lanternOn);
   }
   function restoreCharacter() {
@@ -277,6 +283,7 @@ export async function startScene(opts, viewer, stage) {
     lanternOn = 0;
     if (lantern) lantern.update(0);
   }
+  const WARM_RGB = [1.0, 0.84, 0.62];   // block light, as in the world's shader
   if (typeof viewer.render === "function") {
     const render = viewer.render.bind(viewer);
     // after the animation and controls move things, before drawing
@@ -318,6 +325,9 @@ export async function startScene(opts, viewer, stage) {
   }) : null;
   const drawClouds = sky && opts.clouds !== false ? createClouds(gl, sky.clouds) : null;
   const drawVignette = createVignette(gl);
+  const drawShadow = opts.shadow ? await createShadow(gl, new URL(opts.shadow, location.href), [sx, sy, sz], blocked).catch((err) => {
+    console.warn("Shadow unavailable", err); return null;
+  }) : null;
   // Time of day (hours): from the app's environment settings, else the config: the visitor's
   // own clock ("local") or a fixed "hh:mm". ?time=hh:mm previews.
   const urlTime = new URLSearchParams(location.search).get("time");
@@ -445,6 +455,8 @@ export async function startScene(opts, viewer, stage) {
     pass("SOLID", visible.SOLID.sort((x, y) => x.d - y.d));
     pass("CUTOUT", visible.CUTOUT.sort((x, y) => x.d - y.d));
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+    // the character's round shadow on the ground, as dark as the light there allows
+    if (drawShadow) drawShadow(mvp, 0.25 + 0.75 * Math.max(Math.max(...col.tint), lanternOn * 0.8));
     pass("BLEND", visible.BLEND.sort((x, y) => y.d - x.d));
     if (drawClouds) {
       // camera position in build px (inverse of the model matrix)
@@ -567,5 +579,77 @@ async function makeLantern(viewer, url) {
       const m = glow.matrixWorld.elements;
       return [m[12], m[13], m[14]];
     },
+  };
+}
+
+// Minecraft's entity shadow (misc/shadow.png): a square of 2 x radius blocks centred on the
+// feet, laid on the top of each block below it, fading out as the ground gets further down.
+// at: the feet (blocks, build coords). blocked(x, y, z) says whether a block is solid.
+async function createShadow(gl, url, at, blocked, radius = 0.5) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  const png = await decodePNG(await res.arrayBuffer());
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, png.w, png.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, png.data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+  // one quad per block top under the shadow: x, y, z (px), u, v, alpha
+  const [fx, fy, fz] = at, data = [];
+  const x0 = fx - radius, x1 = fx + radius, z0 = fz - radius, z1 = fz + radius;
+  for (let bx = Math.floor(x0); bx < x1; bx++) {
+    for (let bz = Math.floor(z0); bz < z1; bz++) {
+      for (let by = Math.ceil(fy) - 1; by >= Math.floor(fy) - 2; by--) {
+        if (!blocked([bx + 0.5, by + 0.5, bz + 0.5])) continue;
+        const top = by + 1, alpha = 0.5 * (1 - (fy - top) / 2);
+        if (alpha <= 0 || top > fy + 0.01) break;
+        const ax = Math.max(bx, x0), bx2 = Math.min(bx + 1, x1), az = Math.max(bz, z0), bz2 = Math.min(bz + 1, z1);
+        const corner = (x, z) => [x * 16, top * 16 + 0.05, z * 16, (x - x0) / (2 * radius), (z - z0) / (2 * radius), alpha];
+        data.push(...corner(ax, az), ...corner(bx2, az), ...corner(bx2, bz2), ...corner(ax, az), ...corner(bx2, bz2), ...corner(ax, bz2));
+        break;
+      }
+    }
+  }
+  if (!data.length) return null;
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, `#version 300 es
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aUvA;
+uniform mat4 uMvp;
+out vec3 vUvA;
+void main() { vUvA = aUvA; gl_Position = uMvp * vec4(aPos, 1.0); }`));
+  gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, `#version 300 es
+precision mediump float;
+in vec3 vUvA;
+uniform sampler2D uTex;
+uniform float uLight;
+out vec4 outColour;
+void main() { outColour = vec4(0.0, 0.0, 0.0, texture(uTex, vUvA.xy).a * vUvA.z * uLight); }`));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  const uMvp = gl.getUniformLocation(prog, "uMvp"), uLight = gl.getUniformLocation(prog, "uLight");
+  gl.useProgram(prog);
+  gl.uniform1i(gl.getUniformLocation(prog, "uTex"), 0);
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+  const count = data.length / 6;
+  // mvp: build px -> clip; light: 0..1 brightness where the shadow falls
+  return (mvp, light) => {
+    gl.useProgram(prog);
+    gl.bindVertexArray(vao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniformMatrix4fv(uMvp, false, mvp);
+    gl.uniform1f(uLight, light);
+    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -2);
+    gl.drawArrays(gl.TRIANGLES, 0, count);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
   };
 }
