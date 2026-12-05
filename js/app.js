@@ -1353,6 +1353,12 @@ function setupViewer() {
     viewer = new skinview3d.SkinViewer({ canvas, width: 300, height: 400 });
     motion = createCheckOutAnimation(skinview3d);
     viewer.animation = motion.animation;
+    // The legs overlap slightly (skinview3d puts them at x = ±1.9), so along that strip
+    // their front, back and bottom faces share a plane and flicker ("z-fighting"), as in
+    // vanilla. Making the right leg 1% larger, all of it including the trouser layer,
+    // pushes its faces a hair outside the left leg's, so it always draws in front.
+    // Scaling is around the hip, so the leg only grows about 0.1 px longer.
+    viewer.playerObject.skin.rightLeg.scale.set(1.01, 1.01, 1.01);
     viewer.zoom = FOCUS.full.zoom;
     viewer.controls.enablePan = false;
     viewer.controls.minDistance = 14;
