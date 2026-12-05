@@ -492,3 +492,30 @@ dialog.maker::backdrop { background: rgba(8, 6, 4, 0.72); }
 }
 .scene-bg.ready { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .scene-bg { transition: none; } }
+
+/* ---------- environment menu (top bar) ---------- */
+#btn-env[aria-expanded="true"] { color: var(--gilt-bright); }
+.env-panel {
+  position: absolute; right: var(--edge); top: calc(var(--top-h) - 4px); z-index: 5;
+  width: 300px; padding: 14px 16px; color: var(--bone);
+}
+.env-row { display: flex; align-items: center; gap: 10px; }
+.env-row input[type="checkbox"] { accent-color: var(--gilt); width: 16px; height: 16px; margin: 0; }
+.env-row span { display: flex; flex-direction: column; font-family: var(--display); font-size: 17px; }
+.env-row small { font-family: var(--body); font-size: 12px; color: var(--ash); }
+.env-time { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--gilt-faint); }
+.env-time.off { opacity: 0.45; }
+.env-head { display: flex; justify-content: space-between; align-items: baseline; font-family: var(--display); font-size: 17px; }
+.env-head output { font-family: var(--body); font-size: 13px; color: var(--gilt-bright); }
+.env-time input[type="range"] { width: 100%; margin: 10px 0; accent-color: var(--gilt); }
+.env-controls { justify-content: space-between; font-size: 13px; color: var(--ash); }
+.env-controls label { display: inline-flex; align-items: center; gap: 6px; }
+.env-ticks-num input {
+  width: 72px; padding: 3px 6px; font: inherit; color: var(--bone);
+  background: #241c14; border: 1px solid var(--gilt-faint);
+}
+.env-link {
+  margin-top: 10px; padding: 0; background: none; border: 0;
+  font-size: 13px; color: var(--gilt); text-decoration: underline; text-underline-offset: 2px;
+}
+.env-link:disabled { color: var(--ash); text-decoration: none; cursor: default; }

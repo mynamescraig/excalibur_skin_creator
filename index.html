@@ -18,9 +18,22 @@
       <label class="true-random" for="true-random"><input type="checkbox" id="true-random"> True random</label>
       <button id="btn-reset" class="btn-quiet" type="button">Reset</button>
       <label class="btn-quiet import-skin" title="Load a skin PNG made with the creator">Import skin<input type="file" id="import-file" accept="image/png,image/*" hidden></label>
+      <button id="btn-env" class="btn-quiet" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="env-panel">Environment</button>
       <button id="btn-music" class="btn-quiet" type="button" aria-pressed="false" hidden>♪ Music: off</button>
     </div>
     <p id="music-credit" class="music-credit" hidden></p>
+    <div id="env-panel" class="frame env-panel" role="dialog" aria-label="Environment" hidden>
+      <label class="env-row"><input type="checkbox" id="env-world"> <span>3D world<small>The island and sky behind your character</small></span></label>
+      <div id="env-time-box" class="env-time">
+        <div class="env-head"><span>Time</span><output id="env-time">06:00 · Sunrise</output></div>
+        <input type="range" id="env-ticks" min="0" max="23999" step="10" aria-label="Time of day, in Minecraft ticks">
+        <div class="env-row env-controls">
+          <label class="env-ticks-num">Ticks <input type="number" id="env-ticks-num" min="0" max="23999" step="1" inputmode="numeric"></label>
+          <label><input type="checkbox" id="env-lock"> Time lock</label>
+        </div>
+        <button type="button" id="env-clock" class="env-link">Follow my clock</button>
+      </div>
+    </div>
   </header>
 
   <nav class="rail frame" aria-label="Categories"><div class="frame-scroll" id="categories"></div></nav>
