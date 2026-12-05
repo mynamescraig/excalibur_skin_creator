@@ -392,7 +392,9 @@ async function composeSelection(sel) {
     // to just below it instead, so a scar or tattoo shows over hair, eyebrow and other
     // shadows (the parts themselves still cover it).
     const order = cats.indexOf(cat);
-    const shadowTo = aboveShadows && order > cats.indexOf(aboveShadows) ? aboveShadows.key : cat.shadowUnder;
+    // ("shadowFromBelow" parts keep their shadows: they're coloured from what's under them)
+    const shadowTo = cat.shadowFromBelow ? null
+      : aboveShadows && order > cats.indexOf(aboveShadows) ? aboveShadows.key : cat.shadowUnder;
     if (shadowTo && shadowerSlots) {
       const [shadow, rest] = C.splitByKey(pixels, shadowerSlots);
       if (!under.has(shadowTo)) under.set(shadowTo, []);
@@ -410,6 +412,7 @@ async function composeSelection(sel) {
       continue;
     }
     byCat.get(cat.key).push({ pixels: main, palette, shade, fixed, onTop: !!(cat.onTopTick && item.onTop),
+      shadowFromBelow: !!cat.shadowFromBelow,
       regions: regions && followsSkin(cat, item) ? regions : null });
   }
   // Fallback layers: e.g. underwear whenever nothing is picked under Bottoms.
@@ -2016,6 +2019,7 @@ function buildCategories() {
       aboveShadows: !!cfg.aboveShadows,
       layers: cfg.layers || null,
       onTopTick: !!cfg.onTopTick,
+      shadowFromBelow: !!cfg.shadowFromBelow,
       overHair: cfg.overHairTick ? cfg.overHairTick.after || "body/hair" : null,
       limbSides0: !!cfg.limbOptions,
       limbPosition: !!cfg.limbOptions,
