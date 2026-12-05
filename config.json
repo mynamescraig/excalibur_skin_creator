@@ -12,6 +12,11 @@
   "skinRegions": {"head": "body/head", "torso": "body/body", "arms": "body/arms", "legs": "body/legs"},
   "paletteSets": {"skin": {"label": "Skin tones", "linked": true}, "clothing": {"label": "Clothing colours"}},
   "groups": {"body": "Body", "style": "Style"},
+  "discord": {
+    "clientId": "",
+    "webUrl": "https://excaliburmc.net/skin_creator/",
+    "urlMappings": [{"prefix": "/music", "target": "f005.backblazeb2.com/file/excalibur-skin-creator-music"}]
+  },
   "music": {
     "volume": 0.35,
     "numbered": {"url": "https://f005.backblazeb2.com/file/excalibur-skin-creator-music/{n}.ogg", "count": 20, "title": "Track {n}", "artist": "alkakrab", "link": "https://alkakrab.itch.io/the-old-kingdom-medieval-music-pack"},

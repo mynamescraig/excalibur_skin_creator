@@ -15,7 +15,7 @@ const SET_KEY = "excalibur-skin-creator:music-settings";    // { volume, loop }
 const load = (k, fallback) => { try { return JSON.parse(localStorage.getItem(k)) ?? fallback; } catch { return fallback; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage blocked */ } };
 
-export function initMusic(cfg, { versioned = (p) => p } = {}) {
+export function initMusic(cfg, { versioned = (p) => p, mapUrl = (u) => u } = {}) {
   const tracks = (cfg?.tracks || []).filter((t) => t && t.file);
   const num = cfg?.numbered;
   if (num?.url && num.count > 0) {
@@ -84,7 +84,7 @@ export function initMusic(cfg, { versioned = (p) => p } = {}) {
   function loadTrack(i) {
     index = (i + tracks.length) % tracks.length;
     const f = tracks[index].file;
-    audio.src = remote(f) ? f : versioned(f);
+    audio.src = remote(f) ? mapUrl(f) : versioned(f);   // inside Discord: through its proxy
     audio.loop = loopOne || tracks.length === 1;
     showCredit(tracks[index]);
     render();
