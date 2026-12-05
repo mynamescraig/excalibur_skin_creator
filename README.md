@@ -77,6 +77,11 @@ Set `"linked": false` to let each category choose separately.
   ```
   With no tracks the ♪ Music button stays hidden. Several tracks play in turn, starting
   at a random one. The credit (title, artist, link, licence) shows while music plays.
+- `"layers": {"highlights": {"label": "Highlights", "start": "lightest"}, ...}` on a category
+  gives its parts optional extra colour layers. Put `<category>/<layer>/<part name>.png` next
+  to the parts (e.g. `assets/body/hair/highlights/steves.png`); a part without that file simply
+  doesn't offer the layer. Each layer gets a tick, its own colour and shade, and is drawn just
+  over the part. `"start"` picks the first colour: `"lightest"` or `"greyest"`.
 - Top-level `"menu"`: sections of the left-hand list and the categories in each, in order,
   e.g. `{"label": "Head", "items": ["body/eyes", "body/hair"]}`. Only the menu changes:
   folders and layer order stay as they are. Categories not listed go at the end.
