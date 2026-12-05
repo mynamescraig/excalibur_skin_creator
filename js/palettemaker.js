@@ -6,6 +6,8 @@
 // Saved palettes (up to 20) live in this browser's localStorage and are offered in every
 // category, next to the Base palette.
 
+import { decodePNG, encodePNG } from "./png.js";
+
 const STORE_KEY = "excalibur-skin-creator:custom-palettes";
 export const MAX_CUSTOM = 20;
 export const CUSTOM_SET = "_custom";
@@ -74,6 +76,84 @@ export function makeRamp({ base = "#8a5a3c", contrast = 40, saturation = 1, hueS
   });
 }
 
+// ---------- protected colours ----------
+// Some exact colours mean something to the creator (the #ff0000 eye-white key, the shadower
+// blues). A palette must never produce one, so any that turn up are nudged by 1 in a single
+// channel: invisible, but no longer an exact match.
+const pack = ([r, g, b]) => (r << 16) | (g << 8) | b;
+export function nudgeProtected(colors, isProtected) {
+  let nudged = 0;
+  const out = colors.map((c) => {
+    if (!isProtected?.(pack(c))) return c;
+    for (const ch of [2, 1, 0]) for (const d of [1, -1]) {
+      const t = [...c]; t[ch] = Math.max(0, Math.min(255, t[ch] + d));
+      if (!isProtected(pack(t))) { nudged++; return t; }
+    }
+    return c;
+  });
+  return { colors: out, nudged };
+}
+
+// ---------- images in and out ----------
+// Save as an 8x1 PNG: the same format as the palette files in assets/palettes/, so a saved
+// palette can be shared, imported again, or dropped straight into the repo.
+export async function exportPalette(name, colors) {
+  const rgba = new Uint8ClampedArray(8 * 4);
+  colors.forEach(([r, g, b], i) => rgba.set([r, g, b, 255], i * 4));
+  let blob = await encodePNG(8, 1, rgba).catch(() => null);
+  if (!blob) {                                   // no CompressionStream: use a canvas
+    const c = document.createElement("canvas"); c.width = 8; c.height = 1;
+    c.getContext("2d").putImageData(new ImageData(rgba, 8, 1), 0, 0);
+    blob = await new Promise((r) => c.toBlob(r, "image/png"));
+  }
+  const slug = (name || "palette").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "palette";
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = `${slug}.png`;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+async function readImage(file) {
+  const buf = await file.arrayBuffer();
+  const own = await decodePNG(buf).catch(() => null);     // exact pixels when it's a PNG
+  if (own) return own;
+  const bmp = await createImageBitmap(new Blob([buf]));    // JPEG/GIF/WebP etc.
+  const c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
+  const ctx = c.getContext("2d", { willReadFrequently: true }); ctx.drawImage(bmp, 0, 0);
+  return { w: c.width, h: c.height, data: ctx.getImageData(0, 0, c.width, c.height).data };
+}
+
+const lightness = (c) => rgbToLch(c)[0];
+// Any image -> 8 colours, darkest first.
+//  - a single row (like our palette files): its opaque pixels in order, up to 8;
+//  - anything else: its distinct colours sorted dark -> light, 8 picked evenly if more;
+//  - fewer than 8: the gaps are filled smoothly; one colour builds a ramp around it.
+export function paletteFromImage({ w, h, data }) {
+  const px = [];
+  for (let i = 0; i < w * h; i++) if (data[i * 4 + 3] > 127) px.push([data[i * 4], data[i * 4 + 1], data[i * 4 + 2]]);
+  if (!px.length) return null;
+  let cols;
+  if (h === 1) cols = px.slice(0, 8);
+  else {
+    const seen = new Map();
+    for (const c of px) seen.set(pack(c), c);
+    cols = [...seen.values()].sort((a, b) => lightness(a) - lightness(b));
+    if (cols.length > 8) cols = Array.from({ length: 8 }, (_, i) => cols[Math.round((i * (cols.length - 1)) / 7)]);
+  }
+  if (cols.length === 1) return makeRamp({ base: rgbToHex(cols[0]) });
+  if (cols.length < 8) {
+    const lch = cols.map(rgbToLch), out = [];
+    for (let i = 0; i < 8; i++) {
+      const t = (i * (lch.length - 1)) / 7, k = Math.min(lch.length - 2, Math.floor(t)), f = t - k;
+      const [L1, C1, H1] = lch[k], [L2, C2, H2] = lch[k + 1];
+      const dh = ((H2 - H1 + 540) % 360) - 180;
+      out.push(f === 0 ? cols[k] : f === 1 ? cols[k + 1] : lchToRgb(L1 + (L2 - L1) * f, C1 + (C2 - C1) * f, (H1 + dh * f + 360) % 360));
+    }
+    cols = out;
+  }
+  return cols;
+}
+
 // ---------- storage ----------
 export function loadCustom() {
   try {
@@ -88,10 +168,12 @@ export function saveCustom(list) {
 // ---------- the dialog ----------
 // openMaker({ existing, count, swatch, onSave(p), onDelete(p) }) shows the maker. swatch(colors)
 // returns a data URL of the palette icon in those colours (or null), for the preview.
-export function openMaker({ existing = null, count = 0, swatch = null, onSave, onDelete }) {
+export function openMaker({ existing = null, count = 0, swatch = null, isProtected = null, onSave, onDelete }) {
   const draft = existing
     ? { ...existing }
     : { name: "", base: "#8a5a3c", contrast: 40, saturation: 1, hueShift: 0 };
+  // imported palettes keep their exact colours; the generator sliders don't apply to them
+  let imported = !!draft.imported;
   const dlg = document.createElement("dialog");
   dlg.className = "maker frame";
   dlg.setAttribute("aria-label", "Palette maker");
@@ -102,11 +184,19 @@ export function openMaker({ existing = null, count = 0, swatch = null, onSave, o
         ${existing ? "" : `<span class="maker-count">${count} / ${MAX_CUSTOM} saved</span>`}</p>
       <label class="maker-row"><span>Name</span>
         <input type="text" name="name" maxlength="24" placeholder="My palette" autocomplete="off"></label>
-      <label class="maker-row"><span>Colour</span><input type="color" name="base"></label>
-      <label class="maker-row"><span>Contrast</span><input type="range" name="contrast" min="10" max="70" step="1"><output></output></label>
-      <label class="maker-row"><span>Saturation</span><input type="range" name="saturation" min="0" max="1.6" step="0.05"><output></output></label>
-      <label class="maker-row"><span>Hue shift</span><input type="range" name="hueShift" min="-60" max="60" step="1"><output></output></label>
+      <div class="maker-gen">
+        <label class="maker-row"><span>Colour</span><input type="color" name="base"></label>
+        <label class="maker-row"><span>Contrast</span><input type="range" name="contrast" min="10" max="70" step="1"><output></output></label>
+        <label class="maker-row"><span>Saturation</span><input type="range" name="saturation" min="0" max="1.6" step="0.05"><output></output></label>
+        <label class="maker-row"><span>Hue shift</span><input type="range" name="hueShift" min="-60" max="60" step="1"><output></output></label>
+      </div>
+      <p class="hint maker-imported" hidden></p>
       <div class="maker-preview"><div class="maker-strip"></div><img class="maker-icon" alt="" hidden></div>
+      <div class="maker-files">
+        <label class="maker-file">Import image<input type="file" accept="image/*" hidden></label>
+        <button type="button" class="maker-export">Save as image</button>
+      </div>
+      <p class="hint maker-note" hidden></p>
       <div class="maker-actions">
         ${existing ? '<button type="button" class="maker-delete">Delete</button>' : ""}
         <span class="maker-spacer"></span>
@@ -124,6 +214,22 @@ export function openMaker({ existing = null, count = 0, swatch = null, onSave, o
   f.elements.hueShift.value = draft.hueShift;
 
   const strip = dlg.querySelector(".maker-strip"), icon = dlg.querySelector(".maker-icon");
+  const noteEl = dlg.querySelector(".maker-note");
+  const note = (t) => { noteEl.textContent = t; noteEl.hidden = !t; };
+  dlg.querySelector(".maker-file input").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const cols = paletteFromImage(await readImage(file));
+      if (!cols) { note("That image has no visible colours to use."); return; }
+      imported = true;
+      draft.imported = true; draft.colors = cols; draft.source = file.name;
+      if (!f.elements.name.value.trim()) f.elements.name.value = file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").slice(0, 24);
+      refresh();
+    } catch (err) { console.warn(err); note("Couldn't read that image. Try a PNG."); }
+  });
+  dlg.querySelector(".maker-export").addEventListener("click", () => { refresh(); exportPalette(f.elements.name.value.trim() || "palette", draft.colors); });
   async function refresh() {
     draft.name = f.elements.name.value.trim();
     draft.base = f.elements.base.value;
@@ -133,13 +239,25 @@ export function openMaker({ existing = null, count = 0, swatch = null, onSave, o
     out("contrast", draft.contrast < 28 ? "Soft" : draft.contrast > 52 ? "Strong" : "Medium");
     out("saturation", `${Math.round(draft.saturation * 100)}%`);
     out("hueShift", draft.hueShift === 0 ? "None" : `${draft.hueShift > 0 ? "+" : ""}${draft.hueShift}°`);
-    draft.colors = makeRamp(draft);
+    dlg.querySelector(".maker-gen").hidden = imported;
+    const impNote = dlg.querySelector(".maker-imported");
+    impNote.hidden = !imported;
+    if (imported) {
+      impNote.replaceChildren(`Imported colours${draft.source ? ` from ${draft.source}` : ""}. `);
+      const back = document.createElement("button");
+      back.type = "button"; back.className = "maker-link"; back.textContent = "Build from a colour instead";
+      back.addEventListener("click", () => { imported = false; draft.imported = false; refresh(); });
+      impNote.append(back);
+    } else draft.colors = makeRamp(draft);
+    const safe = nudgeProtected(draft.colors, isProtected);
+    draft.colors = safe.colors;
+    note(safe.nudged ? `${safe.nudged} colour${safe.nudged > 1 ? "s were" : " was"} a reserved colour, so it was shifted by 1 (you won't see the difference).` : "");
     strip.replaceChildren(...draft.colors.map((c) => {
       const s = document.createElement("span"); s.style.background = rgbToHex(c); s.title = rgbToHex(c); return s;
     }));
     if (swatch) { const url = await swatch(draft.colors); if (url) { icon.src = url; icon.hidden = false; } }
   }
-  f.addEventListener("input", refresh);
+  f.addEventListener("input", (e) => { if (e.target.type !== "file") refresh(); });
   refresh();
 
   const close = () => { dlg.close(); dlg.remove(); };
@@ -155,7 +273,7 @@ export function openMaker({ existing = null, count = 0, swatch = null, onSave, o
       id: existing?.id || `c${Date.now().toString(36)}`,
       name: draft.name || `Custom ${count + 1}`,
       base: draft.base, contrast: draft.contrast, saturation: draft.saturation, hueShift: draft.hueShift,
-      colors: draft.colors,
+      colors: draft.colors, imported: imported || undefined, source: imported ? draft.source : undefined,
     };
     onSave?.(p);
     close();

@@ -465,3 +465,14 @@ dialog.maker::backdrop { background: rgba(8, 6, 4, 0.72); }
 .maker-actions .maker-save:hover { background: var(--gilt-bright); }
 .maker-actions .maker-delete { color: #e08a6c; border-color: rgba(224, 138, 108, 0.4); }
 .maker-actions button:focus-visible, .maker-row input:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2px; }
+.maker-gen { display: grid; gap: 12px; }
+.maker-gen[hidden] { display: none; }
+.maker-files { display: flex; gap: 8px; flex-wrap: wrap; }
+.maker-file, .maker-export {
+  font-family: var(--display); font-size: 15px; padding: 5px 12px; cursor: pointer;
+  background: none; color: var(--gilt); border: 1px solid var(--gilt-faint);
+}
+.maker-file:hover, .maker-export:hover { color: var(--gilt-bright); border-color: var(--gilt); }
+.maker-file:focus-within, .maker-export:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2px; }
+.maker-link { background: none; border: 0; padding: 0; color: var(--gilt); text-decoration: underline; cursor: pointer; font: inherit; }
+.maker-note { color: var(--gilt); }
