@@ -87,6 +87,16 @@ export function makeRamp({ base = "#8a5a3c", contrast = 40, saturation = 1, hueS
   });
 }
 
+// Brightness: lift or lower every shade by the same amount of lightness (CIE L*), keeping
+// hue and saturation. Works the same on generated, curve-based and imported palettes.
+export function shiftLightness(colors, delta) {
+  if (!delta) return colors;
+  return colors.map((c) => {
+    const [L, C, H] = rgbToLch(c);
+    return lchToRgb(Math.max(0, Math.min(100, L + delta)), C, H);
+  });
+}
+
 // ---------- protected colours ----------
 // Some exact colours mean something to the creator (the #ff0000 eye-white key, the shadower
 // blues). A palette must never produce one, so any that turn up are nudged by 1 in a single
@@ -203,6 +213,7 @@ export function openMaker({ existing = null, count = 0, swatch = null, isProtect
         <label class="maker-row"><span>Hue shift</span><input type="range" name="hueShift" min="-60" max="60" step="1"><output></output></label>
       </div>
       <p class="hint maker-imported" hidden></p>
+      <label class="maker-row"><span>Brightness</span><input type="range" name="brightness" min="-30" max="30" step="1"><output></output></label>
       <div class="maker-preview"><div class="maker-strip"></div><img class="maker-icon" alt="" hidden></div>
       <div class="maker-files">
         <label class="maker-file">Import image<input type="file" accept="image/*" hidden></label>
@@ -225,6 +236,9 @@ export function openMaker({ existing = null, count = 0, swatch = null, isProtect
   f.elements.saturation.value = draft.saturation;
   f.elements.hueShift.value = draft.hueShift;
   f.elements.canon.checked = !!draft.canon;
+  f.elements.brightness.value = draft.brightness || 0;
+  // imported colours are kept as they came in, so Brightness can always be undone
+  if (draft.imported && !draft.sourceColors) draft.sourceColors = draft.colors;
 
   const strip = dlg.querySelector(".maker-strip"), icon = dlg.querySelector(".maker-icon");
   const noteEl = dlg.querySelector(".maker-note");
@@ -237,7 +251,7 @@ export function openMaker({ existing = null, count = 0, swatch = null, isProtect
       const cols = paletteFromImage(await readImage(file));
       if (!cols) { note("That image has no visible colours to use."); return; }
       imported = true;
-      draft.imported = true; draft.colors = cols; draft.source = file.name;
+      draft.imported = true; draft.colors = cols; draft.sourceColors = cols; draft.source = file.name;
       if (!f.elements.name.value.trim()) f.elements.name.value = file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").slice(0, 24);
       refresh();
     } catch (err) { console.warn(err); note("Couldn't read that image. Try a PNG."); }
@@ -250,6 +264,8 @@ export function openMaker({ existing = null, count = 0, swatch = null, isProtect
     draft.saturation = Number(f.elements.saturation.value);
     draft.hueShift = Number(f.elements.hueShift.value);
     draft.canon = f.elements.canon.checked;
+    draft.brightness = Number(f.elements.brightness.value);
+    out("brightness", draft.brightness === 0 ? "As made" : draft.brightness > 0 ? `Lighter ${draft.brightness}` : `Darker ${-draft.brightness}`);
     dlg.querySelector(".maker-contrast").hidden = draft.canon;   // the curve sets the lightness
     out("contrast", draft.contrast < 28 ? "Soft" : draft.contrast > 52 ? "Strong" : "Medium");
     out("saturation", `${Math.round(draft.saturation * 100)}%`);
@@ -264,6 +280,7 @@ export function openMaker({ existing = null, count = 0, swatch = null, isProtect
       back.addEventListener("click", () => { imported = false; draft.imported = false; refresh(); });
       impNote.append(back);
     } else draft.colors = makeRamp(draft);
+    draft.colors = shiftLightness(imported ? draft.sourceColors : draft.colors, draft.brightness);
     const safe = nudgeProtected(draft.colors, isProtected);
     draft.colors = safe.colors;
     note(safe.nudged ? `${safe.nudged} colour${safe.nudged > 1 ? "s were" : " was"} a reserved colour, so it was shifted by 1 (you won't see the difference).` : "");
@@ -289,6 +306,7 @@ export function openMaker({ existing = null, count = 0, swatch = null, isProtect
       name: draft.name || `Custom ${count + 1}`,
       base: draft.base, contrast: draft.contrast, saturation: draft.saturation, hueShift: draft.hueShift, canon: draft.canon || undefined,
       colors: draft.colors, imported: imported || undefined, source: imported ? draft.source : undefined,
+      sourceColors: imported ? draft.sourceColors : undefined, brightness: draft.brightness || undefined,
     };
     onSave?.(p);
     close();
