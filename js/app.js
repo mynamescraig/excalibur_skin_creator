@@ -2054,6 +2054,27 @@ function setupEnvironment() {
   clockBtn.addEventListener("click", () => { env.ticks = null; env.locked = true; saveEnv(); world?.redraw(); show(); });
 }
 
+// Small screens: the top-bar actions live in one menu behind the settings button.
+function setupMenu() {
+  const btn = $("#btn-menu"), bar = $(".topbar"), menu = $("#topbar-menu");
+  if (!btn || !bar || !menu) return;
+  const open = (on) => { bar.classList.toggle("menu-open", on); btn.setAttribute("aria-expanded", String(on)); };
+  btn.addEventListener("click", (e) => { e.stopPropagation(); open(!bar.classList.contains("menu-open")); });
+  document.addEventListener("click", (e) => {
+    if (bar.classList.contains("menu-open") && !menu.contains(e.target) && !btn.contains(e.target)) open(false);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && bar.classList.contains("menu-open")) { open(false); btn.focus(); }
+  });
+  // scrolling the page away closes it
+  let openedAt = 0;
+  btn.addEventListener("click", () => { openedAt = scrollY; });
+  addEventListener("scroll", () => { if (bar.classList.contains("menu-open") && Math.abs(scrollY - openedAt) > 60) open(false); }, { passive: true });
+  // done with the menu after these; Randomise and the toggles keep it open to try again
+  $("#btn-reset")?.addEventListener("click", () => open(false));
+  $("#import-file")?.addEventListener("change", () => open(false));
+}
+
 // ← → cycle options, ↑ ↓ move between steps (unless typing in a field).
 function onKey(e) {
   if (e.altKey || e.ctrlKey || e.metaKey) return;
@@ -2188,6 +2209,7 @@ async function init() {
   initMusic(config.music, { versioned: (p) => p });
   $("#btn-random").addEventListener("click", randomise);
   setupEnvironment();
+  setupMenu();
   $("#import-file")?.addEventListener("change", (e) => {
     const f = e.target.files?.[0];
     e.target.value = "";
