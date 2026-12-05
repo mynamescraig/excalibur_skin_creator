@@ -1,5 +1,5 @@
-// Background music: an optional, toggleable playlist of audio files hosted with the site
-// (config.json "music"). Off until the player turns it on; browsers won't play sound
+// Background music: an optional, toggleable playlist (config.json "music": "tracks", and/or
+// "numbered": {url with {n}, count, title} for files named 01, 02... hosted elsewhere). Off until the player turns it on; browsers won't play sound
 // before a tap anyway. The choice is remembered, and a remembered "on" resumes on the
 // first tap of the next visit. Each track's credit is shown while it plays.
 // The listening position is remembered too, so the next visit carries on where the
@@ -10,6 +10,15 @@ const POS_KEY = "excalibur-skin-creator:music-position";
 
 export function initMusic(cfg, { versioned = (p) => p } = {}) {
   const tracks = (cfg?.tracks || []).filter((t) => t && t.file);
+  const num = cfg?.numbered;
+  if (num?.url && num.count > 0) {
+    const width = Math.max(2, String(num.count).length);
+    for (let i = 1; i <= num.count; i++) {
+      const n = String(i).padStart(width, "0");
+      tracks.push({ file: num.url.replaceAll("{n}", n), title: (num.title || "Track {n}").replaceAll("{n}", n),
+        artist: num.artist, link: num.link, license: num.license });
+    }
+  }
   const toggle = document.getElementById("btn-music");
   const credit = document.getElementById("music-credit");
   if (!tracks.length || !toggle || !credit) return;   // nothing to play: keep the button hidden
@@ -64,10 +73,29 @@ export function initMusic(cfg, { versioned = (p) => p } = {}) {
     }, 50);
   }
 
+  const remote = (f) => /^https?:/.test(f);
   function load(i) {
     index = (i + tracks.length) % tracks.length;
-    audio.src = versioned(tracks[index].file);
+    const f = tracks[index].file;
+    audio.src = remote(f) ? f : versioned(f);
     showCredit(tracks[index]);
+  }
+
+  // A track that won't load (not uploaded yet, offline, a format the browser can't play) is
+  // skipped; if none in a row will, the music turns itself off and says so.
+  let failures = 0;
+  function unavailable() {
+    on = false; render();
+    credit.replaceChildren("♪ Music isn't available right now");
+    credit.hidden = false;
+    clearTimeout(unavailable.t);
+    unavailable.t = setTimeout(() => { if (!on) credit.hidden = true; }, 5000);
+  }
+  function failed() {
+    console.warn("Music track can't play, trying the next", tracks[index]?.file);
+    if (++failures >= tracks.length) { failures = 0; unavailable(); return; }
+    load(index + 1);
+    if (on) audio.play().catch(() => {});
   }
 
   function ensureAudio() {
@@ -77,6 +105,9 @@ export function initMusic(cfg, { versioned = (p) => p } = {}) {
     audio.loop = tracks.length === 1;
     audio.addEventListener("ended", () => { load(index + 1); savePosition(true); if (on) audio.play().catch(() => {}); });
     audio.addEventListener("timeupdate", () => savePosition());
+    audio.addEventListener("error", () => { if (on) failed(); });
+    // fade in whenever a track actually starts (after a skipped one too)
+    audio.addEventListener("playing", () => { failures = 0; if (on && audio.volume < volume) fadeTo(volume, 1200); });
     audio.addEventListener("pause", () => savePosition(true));
     const saved = savedPosition();
     if (saved) {
@@ -98,15 +129,10 @@ export function initMusic(cfg, { versioned = (p) => p } = {}) {
     ensureAudio();
     on = true; render();
     audio.volume = 0;
-    for (let tries = 0; tries < tracks.length; tries++) {
-      try { await audio.play(); fadeTo(volume, 1200); return; }
-      catch (err) {
-        if (err?.name === "NotAllowedError") break;   // browser wants a tap first
-        console.warn("Music track can't play, trying the next", tracks[index]?.file, err);
-        load(index + 1);                             // missing/broken file: skip it
-      }
-    }
-    on = false; render();
+    failures = 0;
+    // a track that can't load fires the audio element's "error" event, which moves on
+    try { await audio.play(); }
+    catch (err) { if (err?.name === "NotAllowedError") { on = false; render(); } }   // browser wants a tap first
   }
   function stop() {
     on = false; render();
