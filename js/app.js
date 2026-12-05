@@ -2032,6 +2032,16 @@ function setupEnvironment() {
   if (!config.scene?.file) { btn.hidden = true; return; }
   const worldBox = $("#env-world"), lock = $("#env-lock"), range = $("#env-ticks"), num = $("#env-ticks-num");
   const readout = $("#env-time"), clockBtn = $("#env-clock"), timeBox = $("#env-time-box");
+  // who made the map (config scene.credit: {text, link})
+  const credit = $("#env-credit"), cr = config.scene.credit;
+  if (credit && cr?.text) {
+    if (cr.link) {
+      const a = document.createElement("a");
+      a.href = cr.link; a.target = "_blank"; a.rel = "noopener"; a.textContent = cr.text;
+      credit.replaceChildren(a);
+    } else credit.textContent = cr.text;
+    credit.hidden = false;
+  }
   const show = () => {
     const t = Math.round(currentTicks());
     worldBox.checked = env.world;
