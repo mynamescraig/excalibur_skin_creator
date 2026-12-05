@@ -29,6 +29,11 @@ async function loadMotif(url) {
   return { w, h, px };
 }
 
+// Only the motifs' darker pixels are drawn: their panel-coloured pixels would add nothing,
+// and over the frame's edge they'd cover its own detail.
+const BODY = [56, 42, 37];
+const isBody = (px, o) => px[o] === BODY[0] && px[o + 1] === BODY[1] && px[o + 2] === BODY[2];
+
 // mirrored copies (flipX, flipY)
 function variant(m, fx, fy) {
   const px = new Uint8ClampedArray(m.px.length);
@@ -103,7 +108,7 @@ function decorate(el, motifs) {
   const stamp = (m, x, y) => {
     for (let j = 0; j < m.h; j++) for (let i = 0; i < m.w; i++) {
       const s = (j * m.w + i) * 4;
-      if (!m.px[s + 3]) continue;
+      if (!m.px[s + 3] || isBody(m.px, s)) continue;
       out.set(m.px.subarray(s, s + 4), ((y + j) * W + x + i) * 4);
     }
     block(x - 2, y - 2, x + m.w + 2, y + m.h + 2);   // keep motifs apart
@@ -162,8 +167,9 @@ function decorateEdges(frame, motif) {
   const edges = [
     [variant(motif, false, false), () => [Math.floor(rand() * (W - motif.w)), 0]],          // top: strip touches it
     [variant(motif, true, true), () => [Math.floor(rand() * (W - motif.w)), H - motif.h]], // bottom
-    [variant(motif, false, true), () => [0, Math.floor(rand() * (H - motif.h))]],          // left: band touches it
-    [variant(motif, true, false), () => [W - motif.w, Math.floor(rand() * (H - motif.h))]], // right
+    // sides: one pixel in, against the frame's dark inner side line
+    [variant(motif, false, true), () => [1, Math.floor(rand() * (H - motif.h))]],          // left: band touches it
+    [variant(motif, true, false), () => [W - motif.w - 1, Math.floor(rand() * (H - motif.h))]], // right
   ];
   const want = Math.max(2, Math.round((W + H) / 60));
   for (let n = 0, tries = 0; n < want && tries < want * 40; tries++) {
@@ -172,7 +178,7 @@ function decorateEdges(frame, motif) {
     if (!free(m, x, y)) continue;
     for (let j = 0; j < m.h; j++) for (let i = 0; i < m.w; i++) {
       const s2 = (j * m.w + i) * 4;
-      if (m.px[s2 + 3]) out.set(m.px.subarray(s2, s2 + 4), ((y + j) * W + x + i) * 4);
+      if (m.px[s2 + 3] && !isBody(m.px, s2)) out.set(m.px.subarray(s2, s2 + 4), ((y + j) * W + x + i) * 4);
     }
     block(x - 6, y - 6, x + m.w + 6, y + m.h + 6);
     n++;
