@@ -375,7 +375,7 @@ async function composeSelection(sel) {
     if (cat.shadowUnder && shadowerSlots) {
       const [shadow, rest] = C.splitByKey(pixels, shadowerSlots);
       if (!under.has(cat.shadowUnder)) under.set(cat.shadowUnder, []);
-      under.get(cat.shadowUnder).push({ pixels: shadow, palette, shade, fixed });
+      under.get(cat.shadowUnder).push({ pixels: shadow, palette, shade, fixed, order: cats.indexOf(cat) });
       main = rest;
     }
     if (!byCat.has(cat.key)) byCat.set(cat.key, []);
@@ -396,7 +396,10 @@ async function composeSelection(sel) {
   }
   const layers = [];
   for (const cat of cats) {
-    layers.push(...(under.get(cat.key) || []), ...(byCat.get(cat.key) || []));
+    // Shadows tucked under the same category stack with the earliest category on top,
+    // so finer detail wins over broad shade: eyebrow shadows sit above hair shadows.
+    const shadows = (under.get(cat.key) || []).sort((a, b) => b.order - a.order);
+    layers.push(...shadows, ...(byCat.get(cat.key) || []));
   }
   // Shadower pixels in any part become the character's current skin tone, slot for slot.
   const key = shadowerSlots
