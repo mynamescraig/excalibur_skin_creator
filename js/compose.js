@@ -85,23 +85,27 @@ export function splitByKey(src, slots) {
 }
 
 // shift moves every grey up (+, lighter) or down (-, darker) that many palette slots.
-export function recolor(src, palette, lut, fixed = null, shift = 0, key = null) {
+// regions (optional): { map, palettes } swaps in a different palette per body area, so
+// something following the skin tone takes the tone of the part it sits on (see
+// skinRegionMap). key.regions does the same for shadower colours.
+export function recolor(src, palette, lut, fixed = null, shift = 0, key = null, regions = null) {
   const out = new Uint8ClampedArray(src.length);
-  const last = palette.length - 1;
   for (let o = 0; o < src.length; o += 4) {
     const r = src[o], g = src[o + 1], b = src[o + 2], a = src[o + 3];
     if (a === 0) continue;
     const packed = (r << 16) | (g << 8) | b;
     const mapped = fixed && fixed.get(packed);
-    const keySlot = key && key.colors.length ? key.slots.get(packed) : undefined;
+    const keyColors = key && (key.regions?.palettes[key.regions.map[o >> 2]] ?? key.colors);
+    const keySlot = keyColors && keyColors.length ? key.slots.get(packed) : undefined;
     if (mapped) {
       out[o] = mapped[0]; out[o + 1] = mapped[1]; out[o + 2] = mapped[2];
     } else if (keySlot !== undefined) {
-      const c = key.colors[Math.min(keySlot, key.colors.length - 1)];
+      const c = keyColors[Math.min(keySlot, keyColors.length - 1)];
       out[o] = c[0]; out[o + 1] = c[1]; out[o + 2] = c[2];
-    } else if (last >= 0 && isGrey(r, g, b)) {
+    } else if (isGrey(r, g, b) && (regions?.palettes[regions.map[o >> 2]] ?? palette).length) {
+      const pal = regions?.palettes[regions.map[o >> 2]] ?? palette;
       const slot = lut[Math.round((r + g + b) / 3)] + shift;
-      const c = palette[Math.max(0, Math.min(slot, last))];
+      const c = pal[Math.max(0, Math.min(slot, pal.length - 1))];
       out[o] = c[0]; out[o + 1] = c[1]; out[o + 2] = c[2];
     } else {
       out[o] = r; out[o + 1] = g; out[o + 2] = b;
@@ -243,10 +247,12 @@ export function oneSidedLimbs(src) {
 // Move ("swap") or copy ("copy") a one-sided arm/leg piece onto the other side, mirrored
 // so it sits the same way round (a bracelet's clasp stays on the outside). Everything
 // else in the part is left alone.
-export function moveLimbSide(src, mode, slim = false) {
+// For "copy", otherSrc (default: src) supplies the copy, so the two sides can sit at
+// different heights.
+export function moveLimbSide(src, mode, slim = false, otherSrc = src) {
   const sides = oneSidedLimbs(src);
   if (!Object.keys(sides).length) return src;
-  const mirrored = mirrorSkin(src, slim);
+  const mirrored = mirrorSkin(mode === "copy" ? otherSrc : src, slim);
   const out = new Uint8ClampedArray(src);
   for (const [kind, side] of Object.entries(sides)) {
     const other = side === "right" ? "left" : "right";
@@ -260,6 +266,66 @@ export function moveLimbSide(src, mode, slim = false) {
   }
   return out;
 }
+
+// Arm/leg accessories (bangles, anklets) can slide up and down the limb. A limb's
+// 4 side faces fill rows 4-15 of its 16x16 texture area; rows 0-3 hold its top and
+// bottom faces (x 4-7 and 8-11, or 4-6 and 7-9 on slim arms).
+const LIMB_AREAS = [
+  [40, 16, "arm"], [40, 32, "arm"], [32, 48, "arm"], [48, 48, "arm"],   // arms + sleeves
+  [0, 16, "leg"], [0, 32, "leg"], [16, 48, "leg"], [0, 48, "leg"],      // legs + trouser layer
+];
+function limbRows(src) {
+  let lo = 99, hi = -1;
+  for (const [ox, oy] of LIMB_AREAS) {
+    for (let r = 4; r < 16; r++) for (let x = 0; x < 16; x++) {
+      if (src[((oy + r) * SKIN_W + ox + x) * 4 + 3]) { lo = Math.min(lo, r); hi = Math.max(hi, r); }
+    }
+  }
+  return hi < 0 ? null : { lo, hi };
+}
+// How far the part's arm/leg pixels can move: { min, max } in pixels (negative = up),
+// or null if it has none.
+export function limbShiftRange(src) {
+  const rows = limbRows(src);
+  return rows ? { min: 4 - rows.lo, max: 15 - rows.hi } : null;
+}
+// Move the part's arm/leg pixels dy rows (negative = up). The end caps (the top or
+// bottom face) only stay while the piece still touches that end of the limb.
+export function shiftLimbs(src, dy, slim = false) {
+  const rows = dy && limbRows(src);
+  if (!rows) return src;
+  dy = Math.max(4 - rows.lo, Math.min(15 - rows.hi, dy));
+  if (!dy) return src;
+  const out = new Uint8ClampedArray(src);
+  const at = (x, y) => (y * SKIN_W + x) * 4;
+  for (const [ox, oy, kind] of LIMB_AREAS) {
+    for (let r = 4; r < 16; r++) for (let x = 0; x < 16; x++) out.fill(0, at(ox + x, oy + r), at(ox + x, oy + r) + 4);
+    for (let r = 4; r < 16; r++) for (let x = 0; x < 16; x++) {
+      const s = at(ox + x, oy + r), d = at(ox + x, oy + r + dy);
+      for (let c = 0; c < 4; c++) out[d + c] = src[s + c];
+    }
+    const w = kind === "arm" && slim ? 3 : 4;
+    const clearCap = (x0) => { for (let r = 0; r < 4; r++) for (let x = x0; x < x0 + w; x++) out.fill(0, at(ox + x, oy + r), at(ox + x, oy + r) + 4); };
+    if (rows.lo + dy > 4) clearCap(4);         // no longer at the top: drop the top face
+    if (rows.hi + dy < 15) clearCap(4 + w);    // no longer at the bottom: drop the bottom face
+  }
+  return out;
+}
+
+// Which body area each texture pixel belongs to (base and outer layer alike):
+// 0 none, 1 head, 2 torso, 3 right arm, 4 left arm, 5 right leg, 6 left leg.
+export const SKIN_REGIONS = ["", "head", "torso", "rightArm", "leftArm", "rightLeg", "leftLeg"];
+export const skinRegionMap = (() => {
+  const map = new Uint8Array(SKIN_W * SKIN_H);
+  const mark = (id, rects) => {
+    for (const [rx, ry, rw, rh] of rects) for (let y = ry; y < ry + rh; y++) for (let x = rx; x < rx + rw; x++) map[y * SKIN_W + x] = id;
+  };
+  mark(1, [[0, 0, 32, 16], [32, 0, 32, 16]]);
+  mark(2, [[16, 16, 24, 16], [16, 32, 24, 16]]);
+  mark(3, LIMB_RECTS.arms.right); mark(4, LIMB_RECTS.arms.left);
+  mark(5, LIMB_RECTS.legs.right); mark(6, LIMB_RECTS.legs.left);
+  return map;
+})();
 
 // Split a part into [right limb + everything else, left limb] for "arms" or "legs".
 export function splitLimbs(src, kind) {
@@ -300,7 +366,7 @@ export function compositeOver(dst, src) {
 export function composeSkin(layers, lut, fixed = null, key = null) {
   const out = new Uint8ClampedArray(SKIN_W * SKIN_H * 4);
   for (const layer of layers) {
-    const px = recolor(layer.pixels, layer.palette, lut, layer.fixed || fixed, layer.shade || 0, key);
+    const px = recolor(layer.pixels, layer.palette, lut, layer.fixed || fixed, layer.shade || 0, key, layer.regions);
     if (layer.onTop) clearOverlayAbove(out, px);
     compositeOver(out, px);
   }

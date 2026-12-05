@@ -8,6 +8,7 @@
   "paletteIcon": "assets/program/palette_swatch.png",
   "basePalette": {"file": "assets/palettes/base.png", "name": "Base"},
   "shadower": {"file": "assets/palettes/shadower.png", "follows": "skin"},
+  "skinRegions": {"head": "body/head", "torso": "body/body", "arms": "body/arms", "legs": "body/legs"},
   "paletteSets": {"skin": {"label": "Skin tones", "linked": true}, "clothing": {"label": "Clothing colours"}},
   "groups": {"body": "Body", "style": "Style"},
   "music": {

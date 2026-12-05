@@ -282,7 +282,31 @@ function sideOffsets(sel, key) {
   return [r, split ? (item.offset2 ?? r) : r];
 }
 
+// Skin tone per body area. A body part with its own ("Individual") skin tone passes it
+// on to whatever follows the skin tone on top of it: ears and a skin-coloured mouth on
+// an orange head turn orange, and shadower pixels take that part's tone too. Returns
+// null when every area uses the shared tone (nothing to change).
+async function skinRegions(sel) {
+  const areas = config.skinRegions;
+  if (!areas) return null;
+  const own = (key) => selOf(key, sel).find((i) => i.ownTone) || null;
+  const head = own(areas.head), torso = own(areas.torso), arms = own(areas.arms), legs = own(areas.legs);
+  if (!head && !torso && !arms && !legs) return null;
+  const left = (item) => (item && item.sideTones && item.palL !== undefined ? item.palL : item?.pal);
+  const refs = [null, head?.pal, torso?.pal, arms?.pal, left(arms), legs?.pal, left(legs)];
+  const palettes = await Promise.all(refs.map((r) => (r ? paletteColors(r) : null)));
+  return { map: C.skinRegionMap, palettes };
+}
+const SKIN_SET = () => config.shadower?.follows || "skin";
+// Does this item's colour come from the shared skin tone (rather than its own pick)?
+function followsSkin(cat, item) {
+  if (item.pal?.follow === SKIN_SET()) return true;
+  const base = Object.values(config.skinRegions || {});
+  return paletteSet(cat.key) === SKIN_SET() && isLinked(cat.key) && !item.ownTone && !base.includes(cat.key);
+}
+
 async function composeSelection(sel) {
+  const regions = await skinRegions(sel);
   const jobs = [];
   for (const cat of cats) {
     for (const item of selOf(cat.key, sel)) {
@@ -291,7 +315,16 @@ async function composeSelection(sel) {
       const slim = state.model === "slim";
       const prep = (p) => partPixels(p).then((px) => {
         if (px && cat.mirror && item.mirrored) px = C.mirrorSkin(px, slim);
-        if (px && cat.limbSides0 && item.limbMode) px = C.moveLimbSide(px, item.limbMode, slim);
+        if (px && (cat.limbPosition || cat.limbSides0)) {
+          // Bangles/anklets: slide along the limb, then wear on the other side or both.
+          // With "both", each side has its own height (limbOffset / limbOffset2).
+          const mode = cat.limbSides0 ? item.limbMode : undefined;
+          const o1 = cat.limbPosition ? item.limbOffset || 0 : 0;
+          const o2 = mode === "copy" ? item.limbOffset2 ?? o1 : o1;
+          const drawn = o1 ? C.shiftLimbs(px, o1, slim) : px;
+          px = !mode ? drawn
+            : C.moveLimbSide(drawn, mode, slim, o2 === o1 ? drawn : C.shiftLimbs(px, o2, slim));
+        }
         return px;
       });
       const raw = prep(part);
@@ -342,11 +375,12 @@ async function composeSelection(sel) {
     if (cat.shadowUnder && shadowerSlots) {
       const [shadow, rest] = C.splitByKey(pixels, shadowerSlots);
       if (!under.has(cat.shadowUnder)) under.set(cat.shadowUnder, []);
-      under.get(cat.shadowUnder).push({ pixels: shadow, palette, shade, fixed });
+      under.get(cat.shadowUnder).push({ pixels: shadow, palette, shade, fixed, order: cats.indexOf(cat) });
       main = rest;
     }
     if (!byCat.has(cat.key)) byCat.set(cat.key, []);
-    byCat.get(cat.key).push({ pixels: main, palette, shade, fixed, onTop: !!(cat.onTopTick && item.onTop) });
+    byCat.get(cat.key).push({ pixels: main, palette, shade, fixed, onTop: !!(cat.onTopTick && item.onTop),
+      regions: regions && followsSkin(cat, item) ? regions : null });
   }
   // Fallback layers: e.g. underwear whenever nothing is picked under Bottoms.
   for (const fb of config.fallbacks || []) {
@@ -362,11 +396,14 @@ async function composeSelection(sel) {
   }
   const layers = [];
   for (const cat of cats) {
-    layers.push(...(under.get(cat.key) || []), ...(byCat.get(cat.key) || []));
+    // Shadows tucked under the same category stack with the earliest category on top,
+    // so finer detail wins over broad shade: eyebrow shadows sit above hair shadows.
+    const shadows = (under.get(cat.key) || []).sort((a, b) => b.order - a.order);
+    layers.push(...shadows, ...(byCat.get(cat.key) || []));
   }
   // Shadower pixels in any part become the character's current skin tone, slot for slot.
   const key = shadowerSlots
-    ? { slots: shadowerSlots, colors: await paletteColors({ follow: config.shadower.follows }) }
+    ? { slots: shadowerSlots, colors: await paletteColors({ follow: config.shadower.follows }), regions }
     : null;
   return C.composeSkin(layers, lut, fixedColors, key);
 }
@@ -456,9 +493,12 @@ async function randomise() {
   const randInt = (lo, hi) => lo + Math.floor(Math.random() * (hi - lo + 1));
   const wild = !!$("#true-random")?.checked;
   state.sel = {}; state.focus = {}; state.linked = {};
+  // Arm width: Classic or Slim, a coin toss in both modes.
+  state.model = Math.random() < 0.5 ? "slim" : "classic";
   pendingReaction = "*";
   const shared = {};   // curated: one pick per shared palette set (e.g. hair colour for hair + brows)
   const clampLater = []; // curated shades still to fit to their part's range
+  const limbLater = [];  // arm/leg accessories still to place (needs their art)
   const run = ++randomiseRun;
   const allRefs = Object.entries(paletteCats).flatMap(([k, list]) => list.map((p) => ({ cat: k, id: p.id })));
 
@@ -484,6 +524,7 @@ async function randomise() {
       const item = { part: rand(pool).id, pal, shade: 0, offset: 0 };
       const shades = cat.shade && CURATED_SHADE[name];
       if (shades) { item.shade = weightedShade(shades); clampLater.push([cat, item]); }
+      if (cat.limbPosition || cat.limbSides0) limbLater.push([cat, item, true]);
       state.sel[cat.key] = [item];
       continue;
     }
@@ -509,9 +550,24 @@ async function randomise() {
         item.scleraOn = true; item.scleraPal = anyPick(); item.scleraShade = randInt(-4, 4);
         if (item.hetero && Math.random() < 0.5) { item.scleraPal2 = anyPick(); item.scleraShade2 = randInt(-4, 4); }
       }
+      if (cat.limbPosition || cat.limbSides0) limbLater.push([cat, item, false]);
       return item;
     });
   }
+  // Bangles/anklets: a random spot along the limb, on a random side (as drawn, the
+  // other side, or both). When worn on both, the regular Randomise matches the two
+  // heights half the time; True random never bothers.
+  await Promise.all(limbLater.map(async ([cat, item, curated]) => {
+    const px = await partPixels(findPart(cat, item.part));
+    if (!px) return;
+    const range = cat.limbPosition ? C.limbShiftRange(px) : null;
+    const spot = () => (range ? randInt(range.min, range.max) : 0);
+    item.limbOffset = spot();
+    if (cat.limbSides0 && Object.keys(C.oneSidedLimbs(px)).length) {
+      item.limbMode = rand([undefined, "swap", "copy"]);
+      if (item.limbMode === "copy") item.limbOffset2 = curated && Math.random() < 0.5 ? item.limbOffset : spot();
+    }
+  }));
   // Keep each randomised shade within what its part can take before collapsing to one tone.
   await Promise.all(clampLater.map(async ([cat, item]) => {
     const pixels = await partPixels(findPart(cat, item.part));
@@ -574,6 +630,8 @@ function restore() {
         mirrored: !!(cat.mirror && i.mirrored),
         onTop: !!(cat.onTopTick && i.onTop),
         limbMode: cat.limbSides0 && ["swap", "copy"].includes(i.limbMode) ? i.limbMode : undefined,
+        limbOffset: cat.limbPosition && Number.isInteger(i.limbOffset) ? Math.max(-11, Math.min(11, i.limbOffset)) : 0,
+        limbOffset2: cat.limbPosition && Number.isInteger(i.limbOffset2) ? Math.max(-11, Math.min(11, i.limbOffset2)) : undefined,
         sideSplit: !!(cat.sideSplit && i.sideSplit),
         part2: cat.sidePart && i.part2 && findPart(cat, i.part2) ? i.part2 : undefined,
         ownTone: !!(isLinked(key) && i.ownTone),
@@ -952,6 +1010,39 @@ function limbSideControl(cat, item) {
   return wrap;
 }
 
+// Position slider for arm/leg accessories (bangles, anklets): slides the piece anywhere
+// up or down the limb. The range comes from the art, so a band drawn at the wrist can
+// travel up to the shoulder. Only shown for parts with something on an arm or leg.
+function limbPositionControl(cat, item) {
+  const wrap = el("div", { class: "limb-position" });
+  const part = findPart(cat, item.part);
+  if (!part) return wrap;
+  partPixels(part).then((px) => {
+    if (!px || !wrap.isConnected) return;
+    const range = C.limbShiftRange(px);
+    if (!range || range.min === range.max) return;
+    const clamp = (v) => Math.max(range.min, Math.min(range.max, v || 0));
+    item.limbOffset = clamp(item.limbOffset);
+    // Worn on both sides: a slider for each side, so the pair needn't match.
+    const both = cat.limbSides0 && item.limbMode === "copy";
+    let sideLabels;
+    if (both) {
+      item.limbOffset2 = clamp(item.limbOffset2 ?? item.limbOffset);
+      const sides = C.oneSidedLimbs(px), kind = Object.keys(sides)[0];
+      const noun = kind === "arms" ? "arm" : "leg", drawn = sides[kind];
+      const other = drawn === "right" ? "left" : "right";
+      const cap = (w) => w[0].toUpperCase() + w.slice(1);
+      sideLabels = [`${cap(drawn)} ${noun}`, `${cap(other)} ${noun}`];
+    }
+    wrap.append(adjustControl({
+      title: "Position", ends: ["Up", "Down"], text: positionText,
+      keys: ["limbOffset", "limbOffset2"], cat, item, min: range.min, max: range.max,
+      splitKey: "limbPosition", forceSplit: both, sideLabels,
+    }));
+  });
+  return wrap;
+}
+
 // "Show on top": this accessory renders above everything, including outer-layer parts
 // like beards that would otherwise cover it. Off by default (a necklace sits under a beard).
 function onTopControl(item) {
@@ -1244,6 +1335,7 @@ function renderPalettes() {
   if (cat.mirror) box.append(mirrorControl(item));
   if (cat.onTopTick) box.append(onTopControl(item));
   if (cat.limbSides0) box.append(limbSideControl(cat, item));
+  if (cat.limbPosition) box.append(limbPositionControl(cat, item));
   if (cat.heterochromia) box.append(heteroControl(cat, item, own, ownKey));
   if (cat.sclera) box.append(scleraControl(cat, item, own, ownKey));
   if (cat.shade) box.append(shadeControl(cat, item));
@@ -1492,6 +1584,7 @@ function buildCategories() {
       mirror: !!cfg.mirror,
       onTopTick: !!cfg.onTopTick,
       limbSides0: !!cfg.limbOptions,
+      limbPosition: !!cfg.limbOptions,
       sideSplit: !!cfg.sideSplit,
       sidePart: !!cfg.sidePart,
       limbSides: cfg.limbSides,
