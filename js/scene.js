@@ -14,6 +14,7 @@
 // Add ?scenestats to the address to see frame rate, resolution and what's drawn.
 
 import { decodePNG } from "./png.js";
+import { createSky, createClouds, createVignette, skyColours } from "./sky.js";
 
 const VERT = `#version 300 es
 layout(location = 0) in vec3 aPos;
@@ -39,9 +40,8 @@ const FRAG = (kind) => `#version 300 es
 precision mediump float;
 precision mediump sampler2DArray;
 uniform sampler2DArray uTex;
-uniform vec3 uFog;
-uniform float uFogDensity, uDim;
-uniform vec3 uVignette;   // stage centre (px), radius (px)
+uniform vec3 uFog, uTint;   // fog = the sky's horizon colour; tint = daylight
+uniform float uFogDensity;
 in vec2 vUv;
 flat in float vTile;
 in float vShade, vDist;
@@ -54,12 +54,9 @@ void main() {
 #ifdef BLEND
   if (c.a < 0.02) discard;
 #endif
-  vec3 rgb = c.rgb * vShade * uDim;
+  vec3 rgb = c.rgb * vShade * uTint;
   float fog = 1.0 - exp(-pow(vDist * uFogDensity, 2.0));
   rgb = mix(rgb, uFog, clamp(fog, 0.0, 1.0));
-  // darker towards the edges, so the panels stay easy to read
-  float d = length(gl_FragCoord.xy - uVignette.xy) / uVignette.z;
-  rgb = mix(rgb, uFog * 0.6, smoothstep(0.35, 1.25, d) * 0.85);
 #ifdef BLEND
   outColor = vec4(rgb, c.a);
 #else
@@ -151,7 +148,7 @@ export async function startScene(opts, viewer, stage) {
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
     const u = {};
-    for (const n of ["uProj", "uView", "uModel", "uPosScale", "uPosOffset", "uUvScale", "uTex", "uFog", "uFogDensity", "uDim", "uVignette"]) {
+    for (const n of ["uProj", "uView", "uModel", "uPosScale", "uPosOffset", "uUvScale", "uTex", "uFog", "uFogDensity", "uTint"]) {
       u[n] = gl.getUniformLocation(prog, n);
     }
     programs[kind] = { prog, u };
@@ -262,12 +259,28 @@ export async function startScene(opts, viewer, stage) {
     gl.uniform1f(u.uPosScale, header.posScale);
     gl.uniform1f(u.uPosOffset, header.posOffset);
     gl.uniform1f(u.uUvScale, header.uvScale);
-    gl.uniform3fv(u.uFog, fog);
     gl.uniform1f(u.uFogDensity, 1 / ((opts.fogDistance || 90) * 16));
-    gl.uniform1f(u.uDim, opts.dim ?? 0.8);
   }
   gl.enable(gl.DEPTH_TEST);
   gl.clearColor(fog[0], fog[1], fog[2], 1);
+
+  // the sky (resource pack's custom sky), clouds and the page vignette
+  const sky = opts.sky !== false ? await createSky(gl, opts.sky || "scene/sky/", opts).catch((err) => {
+    console.warn("Sky unavailable", err); return null;
+  }) : null;
+  const drawClouds = sky && opts.clouds !== false ? createClouds(gl, sky.clouds) : null;
+  const drawVignette = createVignette(gl);
+  // Time of day: the visitor's own clock ("local"), or a fixed "hh:mm". ?time=hh:mm previews.
+  const urlTime = new URLSearchParams(location.search).get("time");
+  const timeSetting = urlTime || opts.time || "local";
+  const nowHours = () => {
+    if (timeSetting !== "local") { const [h, m] = timeSetting.split(":").map(Number); return (h || 0) + (m || 0) / 60; }
+    const d = new Date();
+    return d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
+  };
+  const skyBase = opts.skyColour ? hexRgb(opts.skyColour).map((v) => v * 255) : undefined;
+  const vignetteColour = fog.map((v) => v * 0.6);
+  const cloudHeight = (opts.cloudHeight ?? (header.sizeBlocks[1] + 24)) * 16;   // px, build coords
 
   // With a world around the character, the camera stays above the floor (it can still look
   // a little up from below the middle).
@@ -301,7 +314,8 @@ export async function startScene(opts, viewer, stage) {
     cam.updateMatrixWorld();
     const W = window.innerWidth, H = window.innerHeight;
     const r = rect;
-    const key = `${W}x${H}@${window.devicePixelRatio}|${r.left},${r.top},${r.width},${r.height}|${cam.fov}|${cam.matrixWorldInverse.elements.join(",")}`;
+    const hNow = nowHours();
+    const key = `${Math.floor(hNow * 180)}|${W}x${H}@${window.devicePixelRatio}|${r.left},${r.top},${r.width},${r.height}|${cam.fov}|${cam.matrixWorldInverse.elements.join(",")}`;
     const moved = key !== lastKey;
     if (moved) { lastKey = key; lastChange = now; }
     // still: one sharp redraw once the camera has rested a moment
@@ -325,7 +339,7 @@ export async function startScene(opts, viewer, stage) {
     const f = (1 / Math.tan((cam.fov * Math.PI) / 360)) * (r.height / H);
     const ox = ((r.left + r.width / 2) - W / 2) / (W / 2), oy = -((r.top + r.height / 2) - H / 2) / (H / 2);
     const near = 2;
-    const far = 16 * 400;
+    const far = 16 * 1500;
     proj.fill(0);
     proj[0] = f / (W / H); proj[5] = f;
     proj[8] = -ox; proj[9] = -oy;
@@ -336,6 +350,16 @@ export async function startScene(opts, viewer, stage) {
 
     gl.viewport(0, 0, cw, ch);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const col = { ...skyColours(hNow, skyBase), time: hNow };
+    const dim = opts.dim ?? 1;
+    // eye -> build directions: undo the camera's turn, then the build's facing
+    const e = cam.matrixWorldInverse.elements;
+    const toWorld = [];   // column-major 3x3 = Rmodel^T * Rview^T
+    for (let col3 = 0; col3 < 3; col3++) {
+      const wx = e[col3], wy = e[col3 + 4], wz = e[col3 + 8];   // eye axis col3 in world
+      toWorld.push(c * wx - s * wz, wy, s * wx + c * wz);
+    }
+    if (sky) sky.draw(new Float32Array(toWorld), new Float32Array([proj[0], proj[5], ox, oy]), col);
     const px = cam.position.x, py = cam.position.y, pz = cam.position.z;
     const visible = { SOLID: [], CUTOUT: [], BLEND: [] };
     let drawnQuads = 0;
@@ -350,9 +374,11 @@ export async function startScene(opts, viewer, stage) {
       if (!list.length) return;
       const { prog, u } = programs[kind];
       gl.useProgram(prog);
+      gl.bindVertexArray(vao);
+      gl.uniform3fv(u.uFog, sky ? col.horizon : fog);
+      gl.uniform3fv(u.uTint, sky ? col.tint.map((v) => v * dim) : [dim, dim, dim]);
       gl.uniformMatrix4fv(u.uProj, false, proj);
       gl.uniformMatrix4fv(u.uView, false, view);
-      gl.uniform3f(u.uVignette, vig[0], vig[1], vig[2]);
       for (const chk of list) gl.drawElements(gl.TRIANGLES, chk.count * 6, gl.UNSIGNED_INT, chk.first * 24);
     };
     // solid then cut-out nearest first (hidden pixels get skipped), see-through farthest first
@@ -361,6 +387,14 @@ export async function startScene(opts, viewer, stage) {
     pass("CUTOUT", visible.CUTOUT.sort((x, y) => x.d - y.d));
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
     pass("BLEND", visible.BLEND.sort((x, y) => y.d - x.d));
+    if (drawClouds) {
+      // camera position in build px (inverse of the model matrix)
+      const dx = cam.position.x - model[12], dz = cam.position.z - model[14];
+      const camBuild = [c * dx - s * dz, 0, s * dx + c * dz];
+      drawClouds({ proj, view, model, camBuild, heightPx: cloudHeight, col, drift: (Date.now() / 1000) * 0.6 });   // blocks, as fast as Minecraft's clouds
+    }
+    gl.disable(gl.BLEND);
+    drawVignette(vig, vignetteColour);
     canvas.classList.add("ready");
     if (stats) {
       const n = visible.SOLID.length + visible.CUTOUT.length + visible.BLEND.length;
