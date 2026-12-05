@@ -87,6 +87,8 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
     0 2px 0 rgba(201, 164, 92, 0.16), 0 -2px 0 rgba(201, 164, 92, 0.16), 3px 3px 0 rgba(0, 0, 0, 0.55);
 }
 .topbar-actions { display: flex; gap: 6px; }
+.topbar-menu { display: contents; }          /* wide screens: the actions sit in the bar */
+.btn-menu { display: none; }
 .btn-quiet {
   background: none; border: 1px solid transparent; padding: 6px 14px;
   font-family: var(--display); font-size: 18px; color: var(--ash);
@@ -380,12 +382,34 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
   .backdrop { position: fixed; }
   .topbar, .frame, .stage { position: relative; }
 
-  .topbar { order: 1; height: auto; padding: 12px 14px 6px; flex-wrap: wrap; gap: 4px 12px; }
-  .topbar h1 { font-size: 21px; white-space: nowrap; }
-  .topbar-actions { gap: 2px; margin-left: auto; }
+  /* Title and a settings button; every action is in one menu behind it. */
+  html, body { overflow-x: hidden; }
+  .topbar { order: 1; height: auto; padding: 10px 12px 6px; gap: 8px; z-index: 6; }
+  .topbar h1 { font-size: 21px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .btn-menu {
+    display: inline-grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0;
+    background: none; border: 1px solid transparent; color: var(--gilt);
+  }
+  .btn-menu[aria-expanded="true"] { color: var(--gilt-bright); border-color: var(--gilt-faint); }
+  .topbar-menu {
+    display: none; position: absolute; top: 100%; right: 10px; z-index: 7;
+    width: min(320px, calc(100vw - 20px)); max-height: calc(100vh - 90px); overflow-y: auto;
+    padding: 8px; background: #382a25; border: 4px solid #2a1f1b;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  }
+  .topbar.menu-open .topbar-menu { display: block; }
+  .topbar-actions { flex-direction: column; align-items: stretch; gap: 0; }
+  .topbar-actions > * { justify-content: flex-start; text-align: left; }
+  .btn-quiet { padding: 10px 12px; font-size: 18px; text-align: left; }
+  .btn-quiet[hidden] { display: none; }
+  .true-random { margin: 0; padding: 10px 12px; font-size: 17px; }
   .music-credit { position: static; order: 3; flex-basis: 100%; max-width: none; text-align: left; }
-  .btn-quiet { padding: 4px 8px; font-size: 16px; }
-  .true-random { font-size: 14px; margin-right: 4px; }
+  /* Environment opens inside the menu */
+  .topbar-menu .env-panel.frame {
+    position: static; width: auto; margin: 4px 0 2px; padding: 12px;
+    border: 0; border-top: 1px solid var(--gilt-faint); background: none; box-shadow: none;
+  }
+  .topbar-menu .env-panel.frame::before, .topbar-menu .env-panel.frame::after { display: none; }
 
   .stage { order: 2; left: auto; right: auto; top: auto; bottom: auto; height: 46vh; min-height: 280px; }
 
