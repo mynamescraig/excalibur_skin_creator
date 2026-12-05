@@ -487,6 +487,7 @@ dialog.maker::backdrop { background: rgba(8, 6, 4, 0.72); }
 /* ---------- the world behind the character (js/scene.js) ---------- */
 .scene-bg {
   position: absolute; inset: 0; width: 100%; height: 100%;
+  image-rendering: pixelated;   /* while it draws at lower resolution (moving), keep it crisp */
   pointer-events: none; opacity: 0; transition: opacity 1.2s ease;
 }
 .scene-bg.ready { opacity: 1; }
