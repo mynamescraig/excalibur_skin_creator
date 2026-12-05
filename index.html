@@ -27,7 +27,17 @@
       <button id="btn-reset" class="btn-quiet" type="button">Reset</button>
       <label class="btn-quiet import-skin" title="Load a skin PNG made with the creator">Import skin<input type="file" id="import-file" accept="image/png,image/*" hidden></label>
       <button id="btn-env" class="btn-quiet" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="env-panel">Environment</button>
-      <button id="btn-music" class="btn-quiet" type="button" aria-pressed="false" hidden>♪ Music: off</button>
+      <button id="btn-music" class="btn-quiet" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="music-panel" hidden>Music</button>
+    </div>
+    <div id="music-panel" class="frame env-panel music-panel" role="dialog" aria-label="Music" hidden>
+      <div class="env-head"><span>Now playing</span><output id="music-now">—</output></div>
+      <div class="music-buttons">
+        <button type="button" id="music-prev" class="music-btn" aria-label="Previous track">&#9664;&#9664;</button>
+        <button type="button" id="music-play" class="music-btn music-play" aria-label="Play">&#9654;</button>
+        <button type="button" id="music-next" class="music-btn" aria-label="Next track">&#9654;&#9654;</button>
+      </div>
+      <label class="music-volume">Volume <input type="range" id="music-volume" min="0" max="100" step="1" aria-label="Music volume"></label>
+      <div class="env-row env-controls"><label><input type="checkbox" id="music-loop"> Loop this track</label></div>
     </div>
     <div id="env-panel" class="frame env-panel" role="dialog" aria-label="Environment" hidden>
       <label class="env-row"><input type="checkbox" id="env-world"> <span>3D world<small>The island and sky behind your character</small></span></label>
