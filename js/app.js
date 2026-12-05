@@ -1742,7 +1742,23 @@ function setupViewer() {
     canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); console.warn("3D context lost"); });
     canvas.addEventListener("webglcontextrestored", () => { console.warn("3D context restored"); updatePreview(); });
     const stage = $("#stage");
-    const fit = () => { viewer.setSize(stage.clientWidth, stage.clientHeight); };
+    // The canvas is taller than the stage (it runs under the top and bottom bars), but the
+    // view stays framed on the stage: the camera sees the stage's box, plus the extra above
+    // and below it.
+    const fit = () => {
+      canvas.style.width = canvas.style.height = "";   // the size comes from the CSS
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      const sw = stage.clientWidth, sh = stage.clientHeight;
+      if (!w || !h) return;
+      viewer.setSize(w, h);
+      canvas.style.width = canvas.style.height = "";   // (setSize writes them in again)
+      const cam = viewer.camera;
+      if (h > sh + 1 && sh > 0) {
+        cam.aspect = sw / sh;
+        cam.setViewOffset(sw, sh, 0, canvas.offsetTop, w, h);
+      } else if (cam.view) cam.clearViewOffset();
+      cam.updateProjectionMatrix();
+    };
     new ResizeObserver(fit).observe(stage);
     fit();
     // The world behind the character (config "scene"), loaded once the page is up.
