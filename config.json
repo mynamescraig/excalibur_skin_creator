@@ -14,6 +14,7 @@
   "groups": {"body": "Body", "style": "Style"},
   "music": {
     "volume": 0.35,
+    "numbered": {"url": "https://f005.backblazeb2.com/file/excalibur-skin-creator-music/{n}.ogg", "count": 20, "title": "Track {n}"},
     "tracks": []
   },
   "menu": [
