@@ -3,6 +3,7 @@ import { decodePNG, encodePNG } from "./png.js";
 import { initMusic } from "./music.js";
 import { CUSTOM_SET, MAX_CUSTOM, loadCustom, saveCustom, openMaker } from "./palettemaker.js";
 import { RECIPE_KEY, recipeText, readRecipe, rebuild, detectModel } from "./skinimport.js";
+import { startScene } from "./scene.js";
 import { createCheckOutAnimation } from "./animate.js";
 import { initPixelFx } from "./pixelfx.js";
 
@@ -1741,6 +1742,10 @@ function setupViewer() {
     const fit = () => { viewer.setSize(stage.clientWidth, stage.clientHeight); };
     new ResizeObserver(fit).observe(stage);
     fit();
+    // The world behind the character (config "scene"), loaded once the page is up.
+    if (config.scene?.file) {
+      setTimeout(() => startScene(config.scene, viewer, stage).catch((err) => console.warn("Background scene unavailable", err)), 300);
+    }
   } catch (err) {
     console.warn("3D viewer failed", err);
     viewer = null;
