@@ -457,6 +457,8 @@ async function randomise() {
   const randInt = (lo, hi) => lo + Math.floor(Math.random() * (hi - lo + 1));
   const wild = !!$("#true-random")?.checked;
   state.sel = {}; state.focus = {}; state.linked = {};
+  // Arm width: Classic or Slim, a coin toss in both modes.
+  state.model = Math.random() < 0.5 ? "slim" : "classic";
   pendingReaction = "*";
   const shared = {};   // curated: one pick per shared palette set (e.g. hair colour for hair + brows)
   const clampLater = []; // curated shades still to fit to their part's range
