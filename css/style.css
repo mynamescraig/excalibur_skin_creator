@@ -65,6 +65,14 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
   background: #382a25;
   box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.35), 12px 12px 0 rgba(0, 0, 0, 0.15);
 }
+/* dithering against the border (js/dither.js): reaches 3 art pixels into the border slice, so
+   it meets the border line; under the panel's content */
+.frame::before {
+  content: ""; position: absolute; z-index: -1; pointer-events: none;
+  inset: calc(-3 * var(--frame-px));
+  background: var(--dither-edge, none) 0 0 / 100% 100% no-repeat;
+  image-rendering: pixelated;
+}
 .frame::after {
   content: ""; position: absolute; top: calc(-7px - 3.5 * var(--frame-px)); left: 50%;
   width: 14px; height: 14px; transform: translateX(-50%);
