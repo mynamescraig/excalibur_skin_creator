@@ -60,7 +60,8 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
   position: fixed; z-index: 2;
   --frame-px: 3px;
   border: calc(4 * var(--frame-px)) solid #382a25;
-  border-image: url("../assets/program/frame.png") 4 fill / calc(4 * var(--frame-px)) stretch;
+  /* 5px slices drawn over the 4px border: the cut lines reach one art pixel into the padding */
+  border-image: url("../assets/program/frame.png") 5 fill / calc(5 * var(--frame-px)) stretch;
   image-rendering: pixelated;
   background: #382a25;
   box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.35), 12px 12px 0 rgba(0, 0, 0, 0.15);
