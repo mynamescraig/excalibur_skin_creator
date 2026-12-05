@@ -521,13 +521,17 @@ async function randomise() {
   const limbLater = [];  // arm/leg accessories still to place (needs their art)
   const run = ++randomiseRun;
   // Hair highlights/temples: each switched on by chance, in a random colour of the set.
+  // Regular mode picks their colour afterwards (it needs the palettes' brightness): the
+  // hair palette one step darker or one step lighter than the hair's own colour.
+  const layerLater = [];
   const randomLayers = (cat, item, chance, pick) => {
     const art = findPart(cat, item.part)?.layers;
     if (!cat.layers || !art) return;
     item.layers = {};
     for (const name of Object.keys(cat.layers)) {
       if (!art[name] || Math.random() >= chance) continue;
-      item.layers[name] = { on: true, pal: pick(), shade: wild ? randInt(-3, 3) : 0 };
+      item.layers[name] = { on: true, pal: pick ? pick() : undefined, shade: wild ? randInt(-3, 3) : 0 };
+      if (!pick) layerLater.push([cat, item, name]);
     }
   };
   const allRefs = Object.entries(paletteCats).flatMap(([k, list]) => list.map((p) => ({ cat: k, id: p.id })));
@@ -552,7 +556,7 @@ async function randomise() {
       const pool = cat.parts.filter((p) => !skip.has(p.id));
       if (!pool.length) continue;
       const item = { part: rand(pool).id, pal, shade: 0, offset: 0 };
-      randomLayers(cat, item, 0.3, () => ownPick());
+      randomLayers(cat, item, 0.3, null);
       const shades = cat.shade && CURATED_SHADE[name];
       if (shades) { item.shade = weightedShade(shades); clampLater.push([cat, item]); }
       if (cat.limbPosition || cat.limbSides0) limbLater.push([cat, item, true]);
@@ -600,6 +604,25 @@ async function randomise() {
       if (item.limbMode === "copy") item.limbOffset2 = curated && Math.random() < 0.5 ? item.limbOffset : spot();
     }
   }));
+  if (layerLater.length) {
+    const byBrightness = new Map();   // palette set -> its palettes, darkest first
+    const ranked = async (set) => {
+      if (!byBrightness.has(set)) {
+        const list = await Promise.all((paletteCats[set] || []).map(async (p) => {
+          const [r, g, b] = averageColor(await colorsOf(p));
+          return { ref: { cat: set, id: p.id }, lum: 0.2126 * r + 0.7152 * g + 0.0722 * b };
+        }));
+        byBrightness.set(set, list.sort((a, b) => a.lum - b.lum).map((x) => x.ref));
+      }
+      return byBrightness.get(set);
+    };
+    for (const [cat, item, name] of layerLater) {
+      const list = await ranked(paletteSet(cat.key));
+      const at = list.findIndex((r) => sameRef(r, item.pal));
+      const near = [list[at - 1], list[at + 1]].filter(Boolean);
+      item.layers[name].pal = near.length ? rand(near) : item.pal;
+    }
+  }
   // Keep each randomised shade within what its part can take before collapsing to one tone.
   await Promise.all(clampLater.map(async ([cat, item]) => {
     const pixels = await partPixels(findPart(cat, item.part));
