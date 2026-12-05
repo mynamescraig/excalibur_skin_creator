@@ -423,3 +423,45 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
 .cycle-btn[hidden] { display: none; }
 
 [hidden] { display: none !important; }
+/* ---------- palette maker ---------- */
+.custom-palettes { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+.maker-open {
+  font-family: var(--display); font-size: 15px; padding: 5px 12px; cursor: pointer;
+  background: none; color: var(--gilt); border: 1px solid var(--gilt-faint);
+}
+.maker-open:hover:not(:disabled) { color: var(--gilt-bright); border-color: var(--gilt); }
+.maker-open:disabled { color: var(--ash); cursor: default; }
+.maker-open:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2px; }
+
+dialog.maker {
+  position: fixed; inset: 0; margin: auto; z-index: 30;
+  width: min(440px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto;
+  padding: 0; color: var(--bone);
+}
+dialog.maker::backdrop { background: rgba(8, 6, 4, 0.72); }
+.maker-body { padding: 18px 20px 16px; display: grid; gap: 12px; }
+.maker-body h2 { margin: 0; font-family: var(--display); font-size: 24px; color: var(--gilt-bright); text-align: center; }
+.maker-body .hint { margin: 0; }
+.maker-count { display: block; margin-top: 4px; color: var(--gilt); }
+.maker-row { display: grid; grid-template-columns: 92px 1fr auto; align-items: center; gap: 10px; font-size: 16px; }
+.maker-row output { min-width: 56px; text-align: right; color: var(--gilt-bright); font-size: 15px; }
+.maker-row input[type="text"] {
+  grid-column: 2 / 4; font-family: var(--body); font-size: 16px; padding: 6px 8px; height: 36px; line-height: 1.2;
+  background: var(--umber-deep); color: var(--bone); border: 1px solid var(--gilt-faint);
+}
+.maker-row input[type="color"] { grid-column: 2 / 4; width: 100%; height: 36px; padding: 0; border: 1px solid var(--gilt-faint); background: var(--umber-deep); cursor: pointer; }
+.maker-row input[type="range"] { accent-color: var(--gilt); width: 100%; }
+.maker-preview { display: flex; align-items: center; gap: 14px; }
+.maker-strip { display: grid; grid-template-columns: repeat(8, 1fr); flex: 1; height: 40px; border: 1px solid rgba(0, 0, 0, 0.5); }
+.maker-strip span { display: block; }
+.maker-icon { width: 48px; height: 48px; image-rendering: pixelated; flex: none; }
+.maker-actions { display: flex; gap: 8px; align-items: center; }
+.maker-spacer { flex: 1; }
+.maker-actions button {
+  font-family: var(--display); font-size: 16px; padding: 6px 14px; cursor: pointer;
+  background: none; color: var(--bone); border: 1px solid var(--gilt-faint);
+}
+.maker-actions .maker-save { background: var(--gilt); color: var(--umber-deep); border-color: var(--gilt-bright); }
+.maker-actions .maker-save:hover { background: var(--gilt-bright); }
+.maker-actions .maker-delete { color: #e08a6c; border-color: rgba(224, 138, 108, 0.4); }
+.maker-actions button:focus-visible, .maker-row input:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2px; }
