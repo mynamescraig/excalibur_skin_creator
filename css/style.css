@@ -476,3 +476,6 @@ dialog.maker::backdrop { background: rgba(8, 6, 4, 0.72); }
 .maker-file:focus-within, .maker-export:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2px; }
 .maker-link { background: none; border: 0; padding: 0; color: var(--gilt); text-decoration: underline; cursor: pointer; font: inherit; }
 .maker-note { color: var(--gilt); }
+.maker-row[hidden] { display: none; }
+.maker-tick { grid-column: 2 / 4; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.maker-tick input { accent-color: var(--gilt); width: 16px; height: 16px; margin: 0; }
