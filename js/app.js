@@ -1023,7 +1023,7 @@ async function swatchIcon(colors) {
 }
 
 // The base palette (assets/palettes/base.png, the grey tone key) is offered in every
-// colour row: picking it leaves a part in its drawn greys.
+// colour row: picking it leaves a part in its drawn greys. Alternates (Base Black) come with it.
 const BASE_SET = "_base";
 // Base and the player's own palettes (palette maker) are offered in every category.
 const withBase = (list) => [...list, ...(paletteCats[BASE_SET] || []), ...(paletteCats[CUSTOM_SET] || [])];
@@ -2244,8 +2244,14 @@ function buildCategories() {
   for (const cfg of config.categories || []) add(cfg.key, cfg);
   for (const key of Object.keys(manifest.parts || {})) add(key);
   paletteCats = manifest.palettes || {};
-  if (config.basePalette) {
-    paletteCats[BASE_SET] = [{ id: "base", name: config.basePalette.name || "Base", file: config.basePalette.file, cat: BASE_SET }];
+  // one base palette or a list of them (alternates like Base Black are offered everywhere Base is);
+  // the first keeps the id "base" so saved skins still find it
+  const bases = [config.basePalette].flat().filter((b) => b?.file);
+  if (bases.length) {
+    paletteCats[BASE_SET] = bases.map((b, i) => ({
+      id: i === 0 ? "base" : b.id || b.file.split("/").pop().replace(/\.png$/i, ""),
+      name: b.name || "Base", file: b.file, cat: BASE_SET,
+    }));
   }
   registerCustom();
 }
