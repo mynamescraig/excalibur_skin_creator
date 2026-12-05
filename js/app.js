@@ -4,6 +4,7 @@ import { initMusic } from "./music.js";
 import { CUSTOM_SET, MAX_CUSTOM, loadCustom, saveCustom, openMaker } from "./palettemaker.js";
 import { RECIPE_KEY, recipeText, readRecipe, rebuild, detectModel } from "./skinimport.js";
 import { startScene } from "./scene.js";
+import { ditherFrames } from "./dither.js";
 import { createCheckOutAnimation } from "./animate.js";
 import { initPixelFx } from "./pixelfx.js";
 
@@ -2210,6 +2211,7 @@ async function init() {
   $("#btn-random").addEventListener("click", randomise);
   setupEnvironment();
   setupMenu();
+  ditherFrames().catch((err) => console.warn("Frame dithering unavailable", err));
   $("#import-file")?.addEventListener("change", (e) => {
     const f = e.target.files?.[0];
     e.target.value = "";
