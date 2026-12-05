@@ -74,9 +74,19 @@ def rel(p: Path) -> str:
     return p.relative_to(ROOT).as_posix()
 
 
+# Extra layers that belong to a category's parts, e.g. hair highlights:
+#   "categories": [{"key": "body/hair", "layers": {"highlights": {...}, "temples": {...}}}]
+# reads <parts>/body/hair/highlights/<part>.png and attaches it to that hair part as
+# part["layers"]["highlights"]. Those subfolders are not categories of their own.
+LAYERS = {c["key"]: list((c.get("layers") or {}).keys()) for c in _cfg.get("categories", [])}
+LAYER_DIRS = {f"{k}/{sub}" for k, subs in LAYERS.items() for sub in subs}
+
+
 def scan_parts():
     cats = {}
     for key, folder in category_dirs(PARTS_DIR):
+        if key in LAYER_DIRS:
+            continue
         groups = {}
         for f in pngs(folder):
             stem = f.stem
@@ -90,8 +100,13 @@ def scan_parts():
             g = groups[stem]
             classic = g.get("classic") or g.get("slim")
             slim = g.get("slim") or g.get("classic")
-            parts.append({"id": stem, "name": pretty(stem), "classic": classic, "slim": slim,
-                          "v": stamp(classic, slim)})
+            part = {"id": stem, "name": pretty(stem), "classic": classic, "slim": slim,
+                    "v": stamp(classic, slim)}
+            for layer in LAYERS.get(key, []):
+                f = folder / layer / f"{stem}.png"
+                if f.is_file():
+                    part.setdefault("layers", {})[layer] = {"file": rel(f), "v": stamp(rel(f))}
+            parts.append(part)
         cats[key] = parts
     return cats
 

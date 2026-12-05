@@ -37,7 +37,7 @@
     {"key": "style/tops", "label": "Tops", "palettes": "clothing"},
     {"key": "style/gloves", "label": "Gloves", "palettes": "clothing"},
     {"key": "style/outerwear", "label": "Outerwear", "palettes": "clothing"},
-    {"key": "body/hair", "label": "Hair", "mirror": true, "shadowUnder": "body/eyes"},
+    {"key": "body/hair", "label": "Hair", "mirror": true, "shadowUnder": "body/eyes", "layers": {"highlights": {"label": "Highlights", "start": "lightest"}, "temples": {"label": "Temples", "start": "greyest"}}},
     {"key": "style/headwear", "label": "Headwear", "palettes": "clothing"},
     {"key": "style/accessories", "label": "Accessories", "onTopTick": true, "limbOptions": true, "multi": true, "shade": true}
   ]
