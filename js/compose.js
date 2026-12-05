@@ -261,6 +261,51 @@ export function moveLimbSide(src, mode, slim = false) {
   return out;
 }
 
+// Arm/leg accessories (bangles, anklets) can slide up and down the limb. A limb's
+// 4 side faces fill rows 4-15 of its 16x16 texture area; rows 0-3 hold its top and
+// bottom faces (x 4-7 and 8-11, or 4-6 and 7-9 on slim arms).
+const LIMB_AREAS = [
+  [40, 16, "arm"], [40, 32, "arm"], [32, 48, "arm"], [48, 48, "arm"],   // arms + sleeves
+  [0, 16, "leg"], [0, 32, "leg"], [16, 48, "leg"], [0, 48, "leg"],      // legs + trouser layer
+];
+function limbRows(src) {
+  let lo = 99, hi = -1;
+  for (const [ox, oy] of LIMB_AREAS) {
+    for (let r = 4; r < 16; r++) for (let x = 0; x < 16; x++) {
+      if (src[((oy + r) * SKIN_W + ox + x) * 4 + 3]) { lo = Math.min(lo, r); hi = Math.max(hi, r); }
+    }
+  }
+  return hi < 0 ? null : { lo, hi };
+}
+// How far the part's arm/leg pixels can move: { min, max } in pixels (negative = up),
+// or null if it has none.
+export function limbShiftRange(src) {
+  const rows = limbRows(src);
+  return rows ? { min: 4 - rows.lo, max: 15 - rows.hi } : null;
+}
+// Move the part's arm/leg pixels dy rows (negative = up). The end caps (the top or
+// bottom face) only stay while the piece still touches that end of the limb.
+export function shiftLimbs(src, dy, slim = false) {
+  const rows = dy && limbRows(src);
+  if (!rows) return src;
+  dy = Math.max(4 - rows.lo, Math.min(15 - rows.hi, dy));
+  if (!dy) return src;
+  const out = new Uint8ClampedArray(src);
+  const at = (x, y) => (y * SKIN_W + x) * 4;
+  for (const [ox, oy, kind] of LIMB_AREAS) {
+    for (let r = 4; r < 16; r++) for (let x = 0; x < 16; x++) out.fill(0, at(ox + x, oy + r), at(ox + x, oy + r) + 4);
+    for (let r = 4; r < 16; r++) for (let x = 0; x < 16; x++) {
+      const s = at(ox + x, oy + r), d = at(ox + x, oy + r + dy);
+      for (let c = 0; c < 4; c++) out[d + c] = src[s + c];
+    }
+    const w = kind === "arm" && slim ? 3 : 4;
+    const clearCap = (x0) => { for (let r = 0; r < 4; r++) for (let x = x0; x < x0 + w; x++) out.fill(0, at(ox + x, oy + r), at(ox + x, oy + r) + 4); };
+    if (rows.lo + dy > 4) clearCap(4);         // no longer at the top: drop the top face
+    if (rows.hi + dy < 15) clearCap(4 + w);    // no longer at the bottom: drop the bottom face
+  }
+  return out;
+}
+
 // Split a part into [right limb + everything else, left limb] for "arms" or "legs".
 export function splitLimbs(src, kind) {
   const first = new Uint8ClampedArray(src);
