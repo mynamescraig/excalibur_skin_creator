@@ -288,8 +288,12 @@ async function composeSelection(sel) {
     for (const item of selOf(cat.key, sel)) {
       const part = findPart(cat, item.part);
       if (!part) continue;
-      const prep = (p) => partPixels(p).then((px) =>
-        (px && cat.mirror && item.mirrored ? C.mirrorSkin(px, state.model === "slim") : px));
+      const slim = state.model === "slim";
+      const prep = (p) => partPixels(p).then((px) => {
+        if (px && cat.mirror && item.mirrored) px = C.mirrorSkin(px, slim);
+        if (px && cat.limbSides0 && item.limbMode) px = C.moveLimbSide(px, item.limbMode, slim);
+        return px;
+      });
       const raw = prep(part);
       // "sidePart": a different part on the left side (e.g. mismatched eyebrows)
       const part2 = cat.sidePart && item.part2 ? findPart(cat, item.part2) : null;
@@ -569,6 +573,7 @@ function restore() {
         scleraOn: !!(cat.sclera && i.scleraOn),
         mirrored: !!(cat.mirror && i.mirrored),
         onTop: !!(cat.onTopTick && i.onTop),
+        limbMode: cat.limbSides0 && ["swap", "copy"].includes(i.limbMode) ? i.limbMode : undefined,
         sideSplit: !!(cat.sideSplit && i.sideSplit),
         part2: cat.sidePart && i.part2 && findPart(cat, i.part2) ? i.part2 : undefined,
         ownTone: !!(isLinked(key) && i.ownTone),
@@ -921,6 +926,32 @@ function mirrorControl(item) {
     el("label", { class: "hetero-label", for: "mirror-tick" }, box, el("span", {}, "Mirror")));
 }
 
+// "Worn on": for a part drawn on just one arm or leg, wear it as drawn, on the other
+// side instead, or on both. Only shown when the part really is one-sided.
+function limbSideControl(cat, item) {
+  const wrap = el("div", { class: "limb-side" });
+  const part = findPart(cat, item.part);
+  if (!part) return wrap;
+  partPixels(part).then((px) => {
+    if (!px || !wrap.isConnected) return;
+    const sides = C.oneSidedLimbs(px);
+    const kinds = Object.keys(sides);
+    if (!kinds.length) return;
+    const noun = kinds.length === 2 ? "limb" : kinds[0] === "arms" ? "arm" : "leg";
+    const drawn = sides[kinds[0]], other = drawn === "right" ? "left" : "right";
+    const cap = (w) => w[0].toUpperCase() + w.slice(1);
+    const seg = el("div", { class: "seg", role: "group", "aria-label": "Worn on" });
+    for (const [mode, label] of [[undefined, `${cap(drawn)} ${noun}`], ["swap", `${cap(other)} ${noun}`], ["copy", `Both ${noun}s`]]) {
+      seg.append(el("button", {
+        type: "button", class: "seg-btn" + (item.limbMode === mode ? " active" : ""),
+        on: { click: () => { item.limbMode = mode; changed(); } },
+      }, label));
+    }
+    wrap.append(el("div", { class: "palettes-head" }, el("h3", {}, "Worn on")), seg);
+  });
+  return wrap;
+}
+
 // "Show on top": this accessory renders above everything, including outer-layer parts
 // like beards that would otherwise cover it. Off by default (a necklace sits under a beard).
 function onTopControl(item) {
@@ -1212,6 +1243,7 @@ function renderPalettes() {
   if (cat.sidePart) box.append(sidePartControl(cat, item));
   if (cat.mirror) box.append(mirrorControl(item));
   if (cat.onTopTick) box.append(onTopControl(item));
+  if (cat.limbSides0) box.append(limbSideControl(cat, item));
   if (cat.heterochromia) box.append(heteroControl(cat, item, own, ownKey));
   if (cat.sclera) box.append(scleraControl(cat, item, own, ownKey));
   if (cat.shade) box.append(shadeControl(cat, item));
@@ -1459,6 +1491,7 @@ function buildCategories() {
       sclera: !!cfg.sclera,
       mirror: !!cfg.mirror,
       onTopTick: !!cfg.onTopTick,
+      limbSides0: !!cfg.limbOptions,
       sideSplit: !!cfg.sideSplit,
       sidePart: !!cfg.sidePart,
       limbSides: cfg.limbSides,

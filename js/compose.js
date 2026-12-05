@@ -225,6 +225,42 @@ export const LIMB_RECTS = {
   legs: { right: [[0, 16, 16, 16], [0, 32, 16, 16]], left: [[16, 48, 16, 16], [0, 48, 16, 16]] },
 };
 
+// Which limbs a part covers on one side only: { arms: "right"|"left", legs: ... }.
+// A kind is left out when the part touches both sides of it, or neither.
+export function oneSidedLimbs(src) {
+  const has = (rects) => rects.some(([rx, ry, rw, rh]) => {
+    for (let y = ry; y < ry + rh; y++) for (let x = rx; x < rx + rw; x++) if (src[(y * SKIN_W + x) * 4 + 3]) return true;
+    return false;
+  });
+  const out = {};
+  for (const kind of ["arms", "legs"]) {
+    const r = has(LIMB_RECTS[kind].right), l = has(LIMB_RECTS[kind].left);
+    if (r !== l) out[kind] = r ? "right" : "left";
+  }
+  return out;
+}
+
+// Move ("swap") or copy ("copy") a one-sided arm/leg piece onto the other side, mirrored
+// so it sits the same way round (a bracelet's clasp stays on the outside). Everything
+// else in the part is left alone.
+export function moveLimbSide(src, mode, slim = false) {
+  const sides = oneSidedLimbs(src);
+  if (!Object.keys(sides).length) return src;
+  const mirrored = mirrorSkin(src, slim);
+  const out = new Uint8ClampedArray(src);
+  for (const [kind, side] of Object.entries(sides)) {
+    const other = side === "right" ? "left" : "right";
+    const rects = mode === "swap" ? [...LIMB_RECTS[kind].right, ...LIMB_RECTS[kind].left] : LIMB_RECTS[kind][other];
+    for (const [rx, ry, rw, rh] of rects) {
+      for (let y = ry; y < ry + rh; y++) for (let x = rx; x < rx + rw; x++) {
+        const o = (y * SKIN_W + x) * 4;
+        for (let c = 0; c < 4; c++) out[o + c] = mirrored[o + c];
+      }
+    }
+  }
+  return out;
+}
+
 // Split a part into [right limb + everything else, left limb] for "arms" or "legs".
 export function splitLimbs(src, kind) {
   const first = new Uint8ClampedArray(src);
