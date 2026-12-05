@@ -751,28 +751,52 @@ function selectCategory(key) {
   changed();
 }
 
+// The steps, in groups (Head, Body, Clothing...). On wide screens every group is open; on
+// phones each group is a drop-down: tap it to show its steps (one open at a time, starting
+// with the one you're in).
+let railOpen = null;   // phones: the open group's label ("" = all closed, null = the active step's)
 function renderCategories() {
   const nav = $("#categories");
   nav.replaceChildren();
-  let lastGroup = null;
-  for (const cat of menuOrder()) {
-    if (cat.menuLabel !== lastGroup) {
-      nav.append(el("div", { class: "rail-group" }, cat.menuLabel));
-      lastGroup = cat.menuLabel;
-    }
-    const names = selOf(cat.key).map((i) => findPart(cat, i.part)?.name).filter(Boolean);
-    const sub = !cat.parts.length ? "Nothing here yet" : names.length ? names.join(", ") : "None";
-    nav.append(el("button", {
-      type: "button",
-      class: "rail-item" + (cat.key === state.active ? " active" : "")
-        + (cat.parts.length ? "" : " empty") + (names.length ? " filled" : ""),
-      "aria-current": cat.key === state.active ? "step" : "false",
-      on: { click: () => selectCategory(cat.key) },
-    },
-      el("span", { class: "gem", "aria-hidden": "true" }),
-      el("span", { class: "rail-name" }, cat.label),
-      el("span", { class: "rail-sel" }, sub)));
+  const order = menuOrder();
+  const activeGroup = catByKey.get(state.active)?.menuLabel ?? order[0]?.menuLabel;
+  const open = railOpen ?? activeGroup;
+  const groups = [];
+  for (const cat of order) {
+    if (groups.at(-1)?.label !== cat.menuLabel) groups.push({ label: cat.menuLabel, cats: [] });
+    groups.at(-1).cats.push(cat);
   }
+  nav.style.setProperty("--groups", groups.length);
+  groups.forEach((g, gi) => {
+    const isOpen = g.label === open;
+    const id = `rail-group-${gi}`;
+    const filled = g.cats.filter((c) => selOf(c.key).length).length;
+    const head = el("button", {
+      type: "button", id: `${id}-head`,
+      class: "rail-group" + (isOpen ? " open" : "") + (g.label === activeGroup ? " current" : ""),
+      "aria-expanded": String(isOpen), "aria-controls": id,
+      on: { click: () => { railOpen = isOpen ? "" : g.label; renderCategories(); } },
+    },
+      el("span", { class: "rail-group-name" }, g.label),
+      el("span", { class: "rail-group-count", "aria-hidden": "true" }, `${filled}/${g.cats.length}`),
+      el("span", { class: "rail-chevron", "aria-hidden": "true" }));
+    const items = el("div", { class: "rail-items" + (isOpen ? " open" : ""), id, role: "group", "aria-labelledby": `${id}-head` });
+    for (const cat of g.cats) {
+      const names = selOf(cat.key).map((i) => findPart(cat, i.part)?.name).filter(Boolean);
+      const sub = !cat.parts.length ? "Nothing here yet" : names.length ? names.join(", ") : "None";
+      items.append(el("button", {
+        type: "button",
+        class: "rail-item" + (cat.key === state.active ? " active" : "")
+          + (cat.parts.length ? "" : " empty") + (names.length ? " filled" : ""),
+        "aria-current": cat.key === state.active ? "step" : "false",
+        on: { click: () => { railOpen = null; selectCategory(cat.key); } },
+      },
+        el("span", { class: "gem", "aria-hidden": "true" }),
+        el("span", { class: "rail-name" }, cat.label),
+        el("span", { class: "rail-sel" }, sub)));
+    }
+    nav.append(el("div", { class: "rail-section" }, head, items));
+  });
 }
 
 // Options in order for the ‹ › cycler: "None" first when the category allows it.
