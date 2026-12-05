@@ -468,6 +468,7 @@ async function randomise() {
   pendingReaction = "*";
   const shared = {};   // curated: one pick per shared palette set (e.g. hair colour for hair + brows)
   const clampLater = []; // curated shades still to fit to their part's range
+  const limbLater = [];  // arm/leg accessories still to place (needs their art)
   const run = ++randomiseRun;
   const allRefs = Object.entries(paletteCats).flatMap(([k, list]) => list.map((p) => ({ cat: k, id: p.id })));
 
@@ -493,6 +494,7 @@ async function randomise() {
       const item = { part: rand(pool).id, pal, shade: 0, offset: 0 };
       const shades = cat.shade && CURATED_SHADE[name];
       if (shades) { item.shade = weightedShade(shades); clampLater.push([cat, item]); }
+      if (cat.limbPosition || cat.limbSides0) limbLater.push([cat, item, true]);
       state.sel[cat.key] = [item];
       continue;
     }
@@ -518,9 +520,24 @@ async function randomise() {
         item.scleraOn = true; item.scleraPal = anyPick(); item.scleraShade = randInt(-4, 4);
         if (item.hetero && Math.random() < 0.5) { item.scleraPal2 = anyPick(); item.scleraShade2 = randInt(-4, 4); }
       }
+      if (cat.limbPosition || cat.limbSides0) limbLater.push([cat, item, false]);
       return item;
     });
   }
+  // Bangles/anklets: a random spot along the limb, on a random side (as drawn, the
+  // other side, or both). When worn on both, the regular Randomise matches the two
+  // heights half the time; True random never bothers.
+  await Promise.all(limbLater.map(async ([cat, item, curated]) => {
+    const px = await partPixels(findPart(cat, item.part));
+    if (!px) return;
+    const range = cat.limbPosition ? C.limbShiftRange(px) : null;
+    const spot = () => (range ? randInt(range.min, range.max) : 0);
+    item.limbOffset = spot();
+    if (cat.limbSides0 && Object.keys(C.oneSidedLimbs(px)).length) {
+      item.limbMode = rand([undefined, "swap", "copy"]);
+      if (item.limbMode === "copy") item.limbOffset2 = curated && Math.random() < 0.5 ? item.limbOffset : spot();
+    }
+  }));
   // Keep each randomised shade within what its part can take before collapsing to one tone.
   await Promise.all(clampLater.map(async ([cat, item]) => {
     const pixels = await partPixels(findPart(cat, item.part));
