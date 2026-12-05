@@ -96,6 +96,7 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
     0 2px 0 rgba(201, 164, 92, 0.16), 0 -2px 0 rgba(201, 164, 92, 0.16), 3px 3px 0 rgba(0, 0, 0, 0.55);
 }
 .topbar-actions { display: flex; gap: 6px; }
+.topbar-random { display: flex; align-items: center; gap: 4px; margin-left: auto; margin-right: 10px; }
 /* Every action sits in one menu behind the settings cog */
 .btn-menu {
   display: inline-flex; align-items: center; gap: 8px; flex: none; height: 44px; padding: 0 10px 0 6px;
@@ -118,7 +119,6 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
 .topbar-menu .topbar-actions > * { justify-content: flex-start; text-align: left; }
 .topbar-menu .btn-quiet { padding: 10px 12px; font-size: 18px; text-align: left; }
 .topbar-menu .btn-quiet[hidden] { display: none; }
-.topbar-menu .true-random { margin: 0; padding: 10px 12px; font-size: 17px; }
 /* Environment opens inside the menu */
 .topbar-menu .env-panel.frame {
   position: static; width: auto; margin: 4px 0 2px; padding: 12px;
@@ -430,7 +430,10 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
   .topbar h1 { flex: 1 1 0; font-size: 21px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .topbar { flex-wrap: wrap; }
   .topbar-menu { top: 100%; right: 10px; }
-  .music-credit { position: static; order: 3; flex-basis: 100%; max-width: none; text-align: left; }
+  .music-credit { position: static; order: 4; flex-basis: 100%; max-width: none; text-align: left; }
+  /* Randomise gets its own row under the title */
+  .topbar-random { order: 3; flex-basis: 100%; margin: 0; justify-content: flex-start; }
+  .topbar-random .btn-quiet { padding: 6px 10px 6px 0; }
 
   .stage { --bleed-top: 0px; --bleed-bottom: 0px; }
   .stage { order: 2; left: auto; right: auto; top: auto; bottom: auto; height: 46vh; min-height: 280px; }
