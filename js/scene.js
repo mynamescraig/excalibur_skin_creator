@@ -11,10 +11,13 @@
 //    screen's full sharpness once the camera rests.
 // The camera can't go into blocks: if something is behind it, it slides in towards the
 // character (like a game camera), and goes back out when there's room.
+// Falling leaves and spores (js/particles.js) move every frame: the world is drawn into an
+// off-screen image only when it changes, and each frame copies that and adds the particles.
 // Add ?scenestats to the address to see frame rate, resolution and what's drawn.
 
 import { decodePNG } from "./png.js";
 import { createSky, createClouds, createVignette, skyColours } from "./sky.js";
+import { createParticles } from "./particles.js";
 
 const VERT = `#version 300 es
 layout(location = 0) in vec3 aPos;
@@ -325,6 +328,36 @@ export async function startScene(opts, viewer, stage) {
   }) : null;
   const drawClouds = sky && opts.clouds !== false ? createClouds(gl, sky.clouds) : null;
   const drawVignette = createVignette(gl);
+  let particles = null;
+  if (opts.particles) {
+    try {
+      const purl = new URL(opts.particles, location.href);
+      const pdata = await (await fetch(purl)).json();
+      const sheetRes = await fetch(new URL(pdata.texture + purl.search, purl));
+      if (!sheetRes.ok) throw new Error(`${pdata.texture}: ${sheetRes.status}`);
+      particles = createParticles(gl, pdata, await decodePNG(await sheetRes.arrayBuffer()), blocked, opts.particleRate ?? 1);
+    } catch (err) { console.warn("Particles unavailable", err); }
+  }
+  // the off-screen world (colour + depth, the depth for hiding particles behind blocks)
+  const target = particles ? { fb: gl.createFramebuffer(), colour: gl.createTexture(), depth: gl.createTexture(), w: 0, h: 0 } : null;
+  function sizeTarget(w, h) {
+    if (target.w === w && target.h === h) return;
+    target.w = w; target.h = h;
+    for (const [t, fmt, type, internal] of [[target.colour, gl.RGBA, gl.UNSIGNED_BYTE, gl.RGBA8],
+      [target.depth, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, gl.DEPTH_COMPONENT24]]) {
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, fmt, type, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target.colour, 0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, target.depth, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  let lastTick = 0, lastFrame = null;   // what the particles need from the last world drawing
   const drawShadow = opts.shadow ? await createShadow(gl, new URL(opts.shadow, location.href), [sx, sy, sz], blocked).catch((err) => {
     console.warn("Shadow unavailable", err); return null;
   }) : null;
@@ -387,7 +420,15 @@ export async function startScene(opts, viewer, stage) {
     const changed = worldKey !== lastWorld && now - lastDrawn > 66;
     // still: one sharp redraw once the camera has rested a moment
     const settle = !moved && drawnScale < 1 && now - lastChange > 200;
-    if (!moved && !changed && !settle) return;
+    const redraw = moved || changed || settle || !lastFrame;
+    // particles: about 30 times a second
+    const particleDue = particles && now - lastTick > 30;
+    if (!redraw && !particleDue) return;
+    if (redraw) drawWorld(now, cam, W, H, r, hNow, moved, worldKey);
+    if (particles) drawParticles(now);
+  }
+
+  function drawWorld(now, cam, W, H, r, hNow, moved, worldKey) {
     lastWorld = worldKey;
 
     // frame-time based resolution, only while the camera moves
@@ -416,6 +457,7 @@ export async function startScene(opts, viewer, stage) {
     const view = new Float32Array(cam.matrixWorldInverse.elements);
     const mvp = mul(proj, mul(view, model));
 
+    if (target) { sizeTarget(cw, ch); gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb); }
     gl.viewport(0, 0, cw, ch);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const col = { ...skyColours(hNow, skyBase), time: hNow };
@@ -465,13 +507,52 @@ export async function startScene(opts, viewer, stage) {
       drawClouds({ proj, view, model, camBuild, heightPx: cloudHeight, col, drift: (Date.now() / 1000) * 0.6 });   // blocks, as fast as Minecraft's clouds
     }
     gl.disable(gl.BLEND);
-    drawVignette(vig, vignetteColour);
+    lastFrame = { cw, ch, vig, mvp, mv: mul(view, model), light: sky ? col.tint.map((v) => v * dim) : [dim, dim, dim],
+      fog: sky ? col.horizon : fog };
+    if (target) gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    else drawVignette(vig, vignetteColour);
     canvas.classList.add("ready");
     if (stats) {
       const n = visible.SOLID.length + visible.CUTOUT.length + visible.BLEND.length;
       stats.textContent = `${(1000 / avg).toFixed(0)} fps · ${Math.round(use * 100)}% res · ${n}/${chunks.length} chunks · ${(drawnQuads / 1000).toFixed(0)}k quads`;
     }
   }
+  // the world as last drawn, the particles on it, then the vignette over both
+  const fogDensity = 1 / ((opts.fogDistance || 90) * 16);
+  // the off-screen world onto the screen, pixel for pixel
+  let copyProg = null;
+  function copyWorld() {
+    if (!copyProg) {
+      copyProg = gl.createProgram();
+      gl.attachShader(copyProg, compile(gl, gl.VERTEX_SHADER, `#version 300 es
+void main() { vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); gl_Position = vec4(p, 0.0, 1.0); }`));
+      gl.attachShader(copyProg, compile(gl, gl.FRAGMENT_SHADER, `#version 300 es
+precision mediump float;
+uniform sampler2D uWorld;
+out vec4 outColor;
+void main() { outColor = vec4(texelFetch(uWorld, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }`));
+      gl.linkProgram(copyProg);
+    }
+    gl.useProgram(copyProg);
+    gl.bindVertexArray(null);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, target.colour);
+    gl.uniform1i(gl.getUniformLocation(copyProg, "uWorld"), 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.enable(gl.DEPTH_TEST);
+  }
+  function drawParticles(now) {
+    particles.update(lastTick ? (now - lastTick) / 1000 : 0);
+    lastTick = now;
+    const f = lastFrame;
+    if (!f || target.w !== f.cw || target.h !== f.ch) return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, f.cw, f.ch);
+    copyWorld();
+    particles.draw({ mvp: f.mvp, mv: f.mv, depth: target.depth, light: f.light.map((v) => Math.max(v, 0.06)), fog: f.fog, fogDensity });
+    drawVignette(f.vig, vignetteColour);
+  }
+
   // if the graphics context is dropped (phones do this), the page falls back to its plain background
   canvas.addEventListener("webglcontextlost", () => canvas.remove());
   ready = true;
@@ -653,3 +734,4 @@ void main() { outColour = vec4(0.0, 0.0, 0.0, texture(uTex, vUvA.xy).a * vUvA.z 
     gl.disable(gl.POLYGON_OFFSET_FILL);
   };
 }
+
