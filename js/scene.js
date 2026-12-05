@@ -261,6 +261,11 @@ export async function startScene(opts, viewer, stage) {
     console.warn("Lantern unavailable", err); return null;
   }) : null;
   let enabled = true, ready = false, lanternOn = 0, lanternPos = [0, 0, 0];
+  // plants, fences... near the character, copied into the skin viewer so they can hide it
+  const near = viewer.playerObject ? (() => {
+    try { return makeNearPlants(viewer, header, vertices, atlas, model, collision ? blocked : () => false, opts.stand); }
+    catch (err) { console.warn("Near plants unavailable", err); return null; }
+  })() : null;
   function lightCharacter() {
     const col = skyColours(nowHours(), skyBase);
     const day = Math.max(...col.tint);
@@ -279,18 +284,24 @@ export async function startScene(opts, viewer, stage) {
     const ccol = new Array(3).fill(0).map((_, i) => 1 + (WARM_RGB[i] - 1) * Math.min(1, lamp / Math.max(sky, 0.01)) * 0.7);
     viewer.cameraLight.color.setRGB(...ccol);
     if (lantern) lanternPos = lantern.update(lanternOn);
+    if (near) {
+      const held = lanternOn * 0.8, dim = opts.dim ?? 1;
+      near.light(col.tint.map((v, i) => Math.max(v * dim, WARM_RGB[i] * held * 0.6)));
+    }
   }
   function restoreCharacter() {
     viewer.globalLight.intensity = lights.ambient; viewer.globalLight.color.setHex(lights.ambientColour);
     viewer.cameraLight.intensity = lights.camera; viewer.cameraLight.color.setHex(lights.cameraColour);
     lanternOn = 0;
     if (lantern) lantern.update(0);
+    if (near) near.mesh.visible = false;
   }
   const WARM_RGB = [1.0, 0.84, 0.62];   // block light, as in the world's shader
   if (typeof viewer.render === "function") {
     const render = viewer.render.bind(viewer);
     // after the animation and controls move things, before drawing
     viewer.render = () => {
+      if (near) near.mesh.visible = enabled;
       if (enabled && ready) { if (collision) collide(); lightCharacter(); }
       render();
     };
@@ -735,3 +746,88 @@ void main() { outColour = vec4(0.0, 0.0, 0.0, texture(uTex, vUvA.xy).a * vUvA.z 
   };
 }
 
+
+// The skin viewer draws on its own canvas, over the world, so the character showed in front of
+// everything, even grass and flowers between it and the camera. This copies the small
+// see-past things near the character (plants, fences, rails, lanterns: anything that isn't a
+// solid block the camera stays out of) into the skin viewer's scene. They're drawn after the
+// character and only where the character is (the copy is blended by what's already there:
+// nothing there = nothing drawn), so the world's own drawing shows everywhere else, and where a
+// plant is in front of the character, it covers it.
+function makeNearPlants(viewer, header, vertices, atlas, model, blocked, stand, radius = 7) {
+  const skin = viewer.playerObject.skin;
+  const sample = skin.head.innerLayer;
+  const Mesh = sample.constructor;
+  const BufferGeometry = Object.getPrototypeOf(sample.geometry.constructor);
+  const Attr = sample.geometry.getAttribute("position").constructor;
+  const [sx, sy, sz] = stand || [header.sizeBlocks[0] / 2, 0, header.sizeBlocks[2] / 2];
+  const dv = new DataView(vertices.buffer, vertices.byteOffset, vertices.byteLength);
+  const S = header.tileSize, AW = atlas.w, AH = atlas.h;
+  const pos = [], uv = [];
+  const P = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], T = [[0, 0], [0, 0], [0, 0], [0, 0]];
+  for (let q = 0; q < header.quads; q++) {
+    let tile = 0, cx = 0, cy = 0, cz = 0, outside = false;
+    for (let k = 0; k < 4; k++) {
+      const o = (q * 4 + k) * 16;
+      for (let a = 0; a < 3; a++) P[k][a] = dv.getUint16(o + a * 2, true) * header.posScale + header.posOffset;
+      T[k][0] = dv.getUint16(o + 6, true) * header.uvScale;
+      T[k][1] = dv.getUint16(o + 8, true) * header.uvScale;
+      tile = dv.getUint16(o + 10, true);
+      if (T[k][0] < -0.001 || T[k][0] > 1.001 || T[k][1] < -0.001 || T[k][1] > 1.001) outside = true;
+      cx += P[k][0] / 4; cy += P[k][1] / 4; cz += P[k][2] / 4;
+    }
+    if (outside) continue;   // big merged faces of whole blocks: never in the way
+    const bx = cx / 16, by = cy / 16, bz = cz / 16;
+    if (Math.abs(bx - sx) > radius || Math.abs(bz - sz) > radius || by < sy - 2 || by > sy + 6) continue;
+    // the block the face belongs to: a little behind it, against its facing
+    const e1 = P[1].map((v, a) => v - P[0][a]), e2 = P[3].map((v, a) => v - P[0][a]);
+    const nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0];
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    if (blocked([bx - nx / nl * 0.02, by - ny / nl * 0.02, bz - nz / nl * 0.02])) continue;
+    const tx = (tile % header.cols) * S, ty = Math.floor(tile / header.cols) * S;
+    for (const k of [0, 1, 2, 0, 2, 3]) {
+      const [x, y, z] = P[k];
+      pos.push(model[0] * x + model[4] * y + model[8] * z + model[12],
+        model[1] * x + model[5] * y + model[9] * z + model[13],
+        model[2] * x + model[6] * y + model[10] * z + model[14]);
+      uv.push((tx + T[k][0] * S) / AW, 1 - (ty + T[k][1] * S) / AH);
+    }
+  }
+  if (!pos.length) return null;
+  const geo = new BufferGeometry();
+  geo.setAttribute("position", new Attr(new Float32Array(pos), 3));
+  geo.setAttribute("uv", new Attr(new Float32Array(uv), 2));
+  geo.computeVertexNormals?.();
+
+  const canvas = document.createElement("canvas");
+  canvas.width = AW; canvas.height = AH;
+  canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(atlas.data.buffer, atlas.data.byteOffset, atlas.data.byteLength), AW, AH), 0, 0);
+  const map0 = sample.material.map;
+  const map = new map0.constructor(canvas);
+  map.magFilter = map0.magFilter; map.minFilter = map0.minFilter;   // pixel-sharp, as the skin
+  map.generateMipmaps = false;
+  if ("colorSpace" in map0) map.colorSpace = map0.colorSpace;
+  map.needsUpdate = true;
+
+  // unlit: the colour is the texture times the world's light there (set by light())
+  const mat = sample.material.clone();
+  mat.map = map; mat.alphaTest = 0.5; mat.side = 2; mat.transparent = true;
+  mat.color?.setRGB?.(0, 0, 0);
+  if ("roughness" in mat) { mat.roughness = 1; mat.metalness = 0; }
+  mat.emissiveMap = map; mat.emissive?.setRGB?.(1, 1, 1); mat.emissiveIntensity = 1;
+  // drawn only over the character: colour * (what's there's coverage), what's there * 0
+  mat.blending = 5;                  // THREE.CustomBlending
+  mat.blendSrc = 206; mat.blendDst = 200;             // DstAlphaFactor, ZeroFactor
+  mat.blendSrcAlpha = 206; mat.blendDstAlpha = 200;
+  mat.depthWrite = false;
+  const mesh = new Mesh(geo, mat);
+  mesh.renderOrder = 100;
+  mesh.frustumCulled = false;
+  viewer.scene.add(mesh);
+  return {
+    mesh,
+    // the viewer's colour handling comes out brighter than the world's for the same
+    // numbers (measured against the world's own plants), so the light is scaled to match
+    light(rgb) { mat.emissive.setRGB(rgb[0] / 1.18, rgb[1] / 1.18, rgb[2] / 1.18); },
+  };
+}
