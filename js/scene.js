@@ -621,15 +621,30 @@ async function makeLantern(viewer, url) {
     }
     return [v[0], -v[1], -v[2]];
   };
-  const pos = [], nrm = [];
-  for (let i = 0; i < data.position.length; i += 3) {
-    pos.push(...toArm(data.position.slice(i, i + 3), false));
-    nrm.push(...toArm(data.normal.slice(i, i + 3), true));
+  // Paper-thin parts (the chain's crossed planes) come as a front and a back face in the same
+  // place. The material draws both sides of every face anyway, so the two would fight over
+  // which shows (flickering): keep one of each such pair.
+  const quadKey = (q) => {   // its corners, in any order
+    const pts = new Set();
+    for (let k = 0; k < 6; k++) pts.add(data.position.slice(q * 18 + k * 3, q * 18 + k * 3 + 3).map((v) => v.toFixed(3)).join(","));
+    return [...pts].sort().join("|");
+  };
+  const seen = new Set();
+  const pos = [], nrm = [], uvs = [];
+  for (let q = 0; q < data.position.length / 18; q++) {
+    const key = quadKey(q);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    for (let i = q * 18; i < q * 18 + 18; i += 3) {
+      pos.push(...toArm(data.position.slice(i, i + 3), false));
+      nrm.push(...toArm(data.normal.slice(i, i + 3), true));
+    }
+    uvs.push(...data.uv.slice(q * 12, q * 12 + 12));
   }
   const geo = new BufferGeometry();
   geo.setAttribute("position", new Attr(new Float32Array(pos), 3));
   geo.setAttribute("normal", new Attr(new Float32Array(nrm), 3));
-  geo.setAttribute("uv", new Attr(new Float32Array(data.uv.map((v, i) => (i % 2 ? 1 - v : v))), 2));
+  geo.setAttribute("uv", new Attr(new Float32Array(uvs.map((v, i) => (i % 2 ? 1 - v : v))), 2));
   const mat = sample.material.clone();
   mat.map = map; mat.transparent = false; mat.alphaTest = 0.5; mat.side = 2;
   mat.emissive?.setRGB?.(1, 0.8, 0.55); mat.emissiveMap = map; mat.emissiveIntensity = 0;
