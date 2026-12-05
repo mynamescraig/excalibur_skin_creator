@@ -3,7 +3,7 @@
 // routine layered on top whenever react() is called. Each routine:
 //   1. notices  — a quick dip-and-pop, like a double take
 //   2. inspects — looks at the body area that changed and works through it
-//   3. finishes — a random flourish (hop, nod, cheer, wave, spin… or nothing)
+//   3. finishes — a random flourish (hop, nod, spin… or nothing)
 // A final guard pass keeps limbs and head from clipping into each other.
 //
 // Pose keys are offsets added to the idle pose (radians, except bob = pixels):
@@ -231,7 +231,8 @@ const FINISHERS = {
     lArmZ: 0.5 * Math.sin(Math.PI * f), rArmZ: -0.5 * Math.sin(Math.PI * f),
   }),
 };
-const FINISH_WEIGHTS = { hop: 3, nod: 2, cheer: 2, wave: 2, spin: 1, none: 2 };
+// cheer and wave (arms flung up after the routine) are kept but not picked: they looked off
+const FINISH_WEIGHTS = { hop: 3, nod: 2, cheer: 0, wave: 0, spin: 1, none: 2 };
 const FINISH_DUR = 0.6;
 const INTRO_DUR = 0.28;
 
