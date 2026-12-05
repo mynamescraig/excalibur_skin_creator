@@ -147,6 +147,8 @@ function decorateEdges(frame, motif) {
   };
   // the frame's own corner shading, and what's showing inside right now
   for (const [x, y] of [[0, 0], [W - 5, 0], [0, H - 5], [W - 5, H - 5]]) block(x, y, x + 5, y + 5);
+  // and the cut lines across the top and bottom
+  block(0, 0, W, 5); block(0, H - 5, W, H);
   const fb = frame.getBoundingClientRect();
   const ox = fb.left + frame.clientLeft - BAND * scale, oy = fb.top + frame.clientTop - BAND * scale;
   const scroller = frame.querySelector(".frame-scroll") || frame;
