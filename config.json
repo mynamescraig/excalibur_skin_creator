@@ -18,7 +18,7 @@
   "menu": [
     {"label": "Head", "items": ["body/head", "body/ears", "body/eyes", "body/eyebrows", "body/mouths", "body/facial_hair", "body/hair"]},
     {"label": "Body", "items": ["body/body", "body/arms", "body/legs", "body/markings"]},
-    {"label": "Clothing", "items": ["style/headwear", "style/tops", "style/outerwear", "style/gloves", "style/bottoms", "style/footwear"]},
+    {"label": "Clothing", "items": ["style/headwear", "style/tops", "style/belts", "style/outerwear", "style/gloves", "style/bottoms", "style/footwear"]},
     {"label": "Accessories", "items": ["style/accessories"]}
   ],
   "categories": [
@@ -35,6 +35,7 @@
     {"key": "style/bottoms", "label": "Bottoms", "palettes": "clothing", "randomExclude": ["underwear"]},
     {"key": "style/footwear", "label": "Footwear", "palettes": "clothing"},
     {"key": "style/tops", "label": "Tops", "palettes": "clothing"},
+    {"key": "style/belts", "label": "Belts", "palettes": "clothing"},
     {"key": "style/gloves", "label": "Gloves", "palettes": "clothing", "limbOptions": true},
     {"key": "style/outerwear", "label": "Outerwear", "palettes": "clothing"},
     {"key": "body/hair", "label": "Hair", "mirror": true, "shadowUnder": "body/eyes", "layers": {"highlights": {"label": "Highlights", "start": "lightest"}, "temples": {"label": "Temples", "start": "greyest"}}},
