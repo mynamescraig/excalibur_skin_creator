@@ -427,14 +427,53 @@ export function compositeOver(dst, src) {
 }
 
 // Layers: [{ pixels, palette }] in draw order (bottom first). Returns the final skin.
+// A layer marked shadowFromBelow (belts) colours its shadower pixels from whatever is
+// drawn under them: that layer's palette, at the shadow's tone step plus that layer's
+// shade, so a belt's shadow is a darker copy of the shirt beneath. Where nothing is
+// under it, it takes the skin tone like any other shadow.
 export function composeSkin(layers, lut, fixed = null, key = null) {
   const out = new Uint8ClampedArray(SKIN_W * SKIN_H * 4);
+  const owner = new Array(SKIN_W * SKIN_H).fill(null);   // per pixel: { palette, shade } on top
   for (const layer of layers) {
-    const px = recolor(layer.pixels, layer.palette, lut, layer.fixed || fixed, layer.shade || 0, key, layer.regions);
-    if (layer.onTop) clearOverlayAbove(out, px);
+    let px = recolor(layer.pixels, layer.palette, lut, layer.fixed || fixed, layer.shade || 0, key, layer.regions);
+    if (layer.shadowFromBelow && key) px = shadowFromBelow(layer.pixels, px, owner, key);
+    if (layer.onTop) clearOverlayAbove(out, px, owner);
     compositeOver(out, px);
+    for (let i = 0, o = 0; i < owner.length; i++, o += 4) {
+      if (!px[o + 3]) continue;
+      const pal = layer.regions?.palettes[layer.regions.map[i]] ?? layer.palette;
+      const keyed = key && key.slots.has((layer.pixels[o] << 16) | (layer.pixels[o + 1] << 8) | layer.pixels[o + 2]);
+      owner[i] = keyed && !layer.shadowFromBelow ? { palette: key.colors, shade: 0 } : { palette: pal, shade: layer.shade || 0 };
+    }
   }
   return out;
+}
+
+// Base-layer pixel under each outer-layer pixel (or -1), so an outer-layer shadow can
+// take its colour from the base layer when nothing else is drawn at its own spot.
+let BASE_UNDER = null;
+function baseUnder() {
+  if (BASE_UNDER) return BASE_UNDER;
+  BASE_UNDER = new Int32Array(SKIN_W * SKIN_H).fill(-1);
+  for (const [x0, y0, w, h, dx, dy] of OVERLAY_OF) {
+    for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) BASE_UNDER[(y + dy) * SKIN_W + x + dx] = y * SKIN_W + x;
+  }
+  return BASE_UNDER;
+}
+
+function shadowFromBelow(src, px, owner, key) {
+  for (let i = 0, o = 0; i < owner.length; i++, o += 4) {
+    if (!src[o + 3]) continue;
+    const slot = key.slots.get((src[o] << 16) | (src[o + 1] << 8) | src[o + 2]);
+    if (slot === undefined) continue;
+    const under = baseUnder()[i];
+    const below = owner[i] || (under >= 0 ? owner[under] : null);
+    if (!below || !below.palette?.length) continue;   // nothing under it: skin tone (as drawn)
+    const pal = below.palette;
+    const c = pal[Math.max(0, Math.min(pal.length - 1, slot + below.shade))];
+    px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2];
+  }
+  return px;
 }
 
 // Each base-layer region and the outer (second) layer that sits over it: [x, y, w, h, dx, dy].
@@ -460,12 +499,13 @@ export function overlayAboveIndices(px) {
 // The outer layer always renders above the base layer in Minecraft, whatever order it
 // was drawn in. For "on top" parts (accessories), clear the outer-layer pixels that sit
 // over the part's base-layer pixels, so nothing drawn earlier can cover it.
-function clearOverlayAbove(out, px) {
+function clearOverlayAbove(out, px, owner = null) {
   for (const [x0, y0, w, h, dx, dy] of OVERLAY_OF) {
     for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) {
       if (!px[(y * SKIN_W + x) * 4 + 3]) continue;
       const o = ((y + dy) * SKIN_W + x + dx) * 4;
       out[o] = out[o + 1] = out[o + 2] = out[o + 3] = 0;
+      if (owner) owner[o >> 2] = null;
     }
   }
 }
