@@ -3,10 +3,10 @@
 Pieces live in assets/program/frame/: four 4x4 corners, plus two edge strips:
   inbetween_horizon.png  its right column is the bottom edge (top edge = flipped)
   inbetween_side.png     its top row is the left edge (right edge = mirrored)
-  border_cuts.png        1x2 cut (dark over light), run across the top just below the screws,
-                         as on Excalibur's generic54; flipped, across the bottom above them
-The result is a 9x9 nine-slice image (4px corners, 1px edges, 1px centre) that
-css/style.css draws with border-image. Re-run after editing a piece:
+  border_cuts.png        1x2 cut (dark over light), run across the top one row below the screws,
+                         as on Excalibur's generic54; flipped, across the bottom one row above them
+The result is an 11x11 nine-slice image (5px corners, 1px edges, 1px centre) that
+css/style.css draws with border-image (5 art px wide, over a 4 art px border). Re-run after editing a piece:
     python tools/build_frame.py
 """
 from pathlib import Path
@@ -29,26 +29,31 @@ def main():
     right = ImageOps.mirror(left)
     centre = left.getpixel((C - 1, 0))                         # body colour, inside the edge
 
-    out = Image.new("RGBA", (2 * C + 1, 2 * C + 1), centre)
+    # Corners are 4px, but the cuts sit a row further in, so the nine-slice has 5px corners
+    # (S): an 11x11 image, the extra row/column coming from the edges and the body.
+    S = C + 1
+    n = 2 * S + 1
+    out = Image.new("RGBA", (n, n), centre)
+    for x in range(C, n - C):
+        out.paste(top, (x, 0))
+        out.paste(bottom, (x, n - C))
+    for y in range(C, n - C):
+        out.paste(left, (0, y))
+        out.paste(right, (n - C, y))
     out.paste(load("corner_up_left"), (0, 0))
-    out.paste(load("corner_up_right"), (C + 1, 0))
-    out.paste(load("corner_down_left"), (0, C + 1))
-    out.paste(load("corner_down_right"), (C + 1, C + 1))
-    out.paste(top, (C, 0))
-    out.paste(bottom, (C, C + 1))
-    out.paste(left, (0, C))
-    out.paste(right, (C + 1, C))
+    out.paste(load("corner_up_right"), (n - C, 0))
+    out.paste(load("corner_down_left"), (0, n - C))
+    out.paste(load("corner_down_right"), (n - C, n - C))
 
-    # the cuts: the piece's dark pixel lines up with the screw's edge row, the light one just
-    # past it, running from side to side (through the stretched edge, so all the way across).
+    # the cuts: dark row then light row, one row in from the screws' bottom edge, running from
+    # side to side (through the stretched edge, so all the way across); flipped at the bottom.
     # Only plain body pixels are changed, so the screws (and their highlight) stay as drawn.
     cut = SRC / "border_cuts.png"
     if cut.exists():
         down = Image.open(cut).convert("RGBA")
         up = ImageOps.flip(down)
-        n = 2 * C + 1
         for x in range(1, n - 1):
-            for piece, y0 in ((down, 2), (up, n - 4)):     # below the top screws / above the bottom ones
+            for piece, y0 in ((down, 3), (up, n - 5)):     # below the top screws / above the bottom ones
                 for j in range(piece.height):
                     p = piece.getpixel((0, j))
                     if p[3] and out.getpixel((x, y0 + j)) == centre:
