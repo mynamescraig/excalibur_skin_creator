@@ -253,7 +253,14 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
   display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px;
 }
 .palettes-head h3 { margin: 0; font-family: var(--display); font-weight: normal; font-size: 22px; }
-.palette-name { font-family: var(--display); font-size: 17px; color: var(--gilt-bright); text-align: right; }
+/* One line always: a long colour name ("Match skin tone (Presidental Orange)") would wrap,
+   move the swatches under the pointer, change the name back and flicker. Trimmed with "…";
+   the full name is in its tooltip. */
+.palette-name {
+  font-family: var(--display); font-size: 17px; color: var(--gilt-bright); text-align: right;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 auto;
+}
+.palettes-head h3 { flex: none; }
 .palette-name.previewing { color: var(--ash); }
 .gem-row { display: flex; flex-wrap: wrap; gap: 10px; }
 .gem-btn {
