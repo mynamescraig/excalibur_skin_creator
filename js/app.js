@@ -1550,7 +1550,9 @@ function renderPalettes() {
   box.append(el("div", { class: "palettes-head" }, el("h3", {}, heading), nameEl));
 
   const ownKey = paletteSet(cat.key);
-  const own = withBase(paletteCats[ownKey] || []);
+  // "extraPalettes": other sets offered in this category's row too (markings: skin tones)
+  const extra = (cat.extraPalettes || []).flatMap((k) => (paletteCats[k] || []).map((p) => ({ ...p, cat: p.cat ?? k })));
+  const own = withBase([...(paletteCats[ownKey] || []), ...extra]);
   const row = el("div", { class: "gem-row" });
   if (cat.follows) row.append(gem({ follow: cat.follows }, followLabel(cat.follows), item.pal, nameEl));
   if (own.length) for (const p of own) row.append(gem({ cat: p.cat ?? ownKey, id: p.id }, p.name, item.pal, nameEl));
@@ -1811,6 +1813,7 @@ function buildCategories() {
       focus: cfg.focus,
       shade: !!cfg.shade,
       follows: cfg.follows,
+      extraPalettes: cfg.extraPalettes || null,
       shadowUnder: cfg.shadowUnder,
       heterochromia: !!cfg.heterochromia,
       sclera: !!cfg.sclera,
