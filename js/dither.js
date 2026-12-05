@@ -123,7 +123,7 @@ function decorate(el, motifs) {
     for (const fx of [false, true]) for (const fy of [false, true]) loose.push({ m: variant(m, fx, fy), big: key === "messy" });
   }
   if (loose.length) {
-    const want = Math.round((W * H) / 900);
+    const want = Math.round((W * H) / 3200);
     for (let n = 0, tries = 0; n < want && tries < want * 40; tries++) {
       const pick = loose[Math.floor(rand() * loose.length)];
       if (pick.big && rand() < 0.5) continue;   // the big smudges a bit rarer
@@ -164,14 +164,15 @@ function decorateEdges(frame, motif) {
   };
   const out = new Uint8ClampedArray(W * H * 4);
   const rand = rng(hash(`${frame.className}|edge|${W}x${H}`));
+  // only against the side borders: the band touching the border, mirrored for the right
   const edges = [
-    [variant(motif, false, false), () => [Math.floor(rand() * (W - motif.w)), 0]],          // top: strip touches it
-    [variant(motif, true, true), () => [Math.floor(rand() * (W - motif.w)), H - motif.h]], // bottom
-    // sides: one pixel in, against the frame's dark inner side line
-    [variant(motif, false, true), () => [1, Math.floor(rand() * (H - motif.h))]],          // left: band touches it
-    [variant(motif, true, false), () => [W - motif.w - 1, Math.floor(rand() * (H - motif.h))]], // right
+    [variant(motif, false, false), () => [1, Math.floor(rand() * (H - motif.h))]],
+    [variant(motif, false, true), () => [1, Math.floor(rand() * (H - motif.h))]],
+    [variant(motif, true, false), () => [W - motif.w - 1, Math.floor(rand() * (H - motif.h))]],
+    [variant(motif, true, true), () => [W - motif.w - 1, Math.floor(rand() * (H - motif.h))]],
   ];
-  const want = Math.max(2, Math.round((W + H) / 60));
+
+  const want = Math.max(1, Math.round(H / 90));
   for (let n = 0, tries = 0; n < want && tries < want * 40; tries++) {
     const [m, at] = edges[Math.floor(rand() * edges.length)];
     const [x, y] = at();

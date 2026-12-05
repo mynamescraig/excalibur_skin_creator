@@ -210,15 +210,19 @@ function axisRotation(axis, angle) {
 }
 
 export async function createSky(gl, folder, opts = {}) {
-  const base = new URL(folder.replace(/\/?$/, "/"), location.href);
+  // the folder may carry a version (?v=...): keep it on every file inside
+  const [dir, query = ""] = folder.split("?");
+  const base = new URL(dir.replace(/\/?$/, "/"), location.href);
+  const v = query ? `?${query}` : "";
+  const inSky = (name) => new URL(name + v, base);
   // layers: sky1.properties, sky2.properties ... until one is missing
   const layers = [];
   for (let i = 1; i < 64; i++) {
-    const res = await fetch(new URL(`sky${i}.properties`, base));
+    const res = await fetch(inSky(`sky${i}.properties`));
     if (!res.ok) break;
     const p = parseProps(await res.text());
     const src = (p.source || `sky${i}.png`).replace(/^\.\//, "");
-    const tex = await loadTexture(gl, new URL(src, base));
+    const tex = await loadTexture(gl, inSky(src));
     if (!tex) continue;
     const fadeIn = p.startFadeIn != null ? hours(p.startFadeIn) : null;
     const fullIn = p.endFadeIn != null ? hours(p.endFadeIn) : fadeIn;
@@ -233,9 +237,9 @@ export async function createSky(gl, folder, opts = {}) {
       fadeIn, fullIn, fadeOut, goneOut: goneOut ?? fullIn,
     });
   }
-  const sun = await loadTexture(gl, new URL("sun.png", base));
-  const moon = await loadTexture(gl, new URL("full_moon.png", base));
-  const clouds = opts.clouds !== false ? await loadTexture(gl, new URL("clouds.png", base), { smooth: false, repeat: true }) : null;
+  const sun = await loadTexture(gl, inSky("sun.png"));
+  const moon = await loadTexture(gl, inSky("full_moon.png"));
+  const clouds = opts.clouds !== false ? await loadTexture(gl, inSky("clouds.png"), { smooth: false, repeat: true }) : null;
 
   const baseProg = compile(gl, FULLSCREEN, BASE_FRAG);
   const layerProg = compile(gl, FULLSCREEN, LAYER_FRAG);

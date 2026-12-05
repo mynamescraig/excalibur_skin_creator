@@ -486,7 +486,7 @@ export async function startScene(opts, viewer, stage) {
 // skinview3d's own three.js classes (taken from objects it already made).
 async function makeLantern(viewer, url) {
   const data = await (await fetch(url)).json();
-  const img = await createImageBitmap(await (await fetch(new URL(data.texture, url))).blob());
+  const img = await createImageBitmap(await (await fetch(new URL(data.texture + url.search, url))).blob());
   const skin = viewer.playerObject.skin;
   const sample = skin.head.innerLayer;
   const Mesh = sample.constructor;
