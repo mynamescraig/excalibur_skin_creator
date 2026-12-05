@@ -164,12 +164,13 @@ function decorateEdges(frame, motif) {
   };
   const out = new Uint8ClampedArray(W * H * 4);
   const rand = rng(hash(`${frame.className}|edge|${W}x${H}`));
-  // only against the side borders: the band touching the border, mirrored for the right
+  // only against the side borders, its vertical strip along the border and the band reaching
+  // into the panel: as drawn on the right side, mirrored on the left
   const edges = [
-    [variant(motif, false, false), () => [1, Math.floor(rand() * (H - motif.h))]],
-    [variant(motif, false, true), () => [1, Math.floor(rand() * (H - motif.h))]],
-    [variant(motif, true, false), () => [W - motif.w - 1, Math.floor(rand() * (H - motif.h))]],
-    [variant(motif, true, true), () => [W - motif.w - 1, Math.floor(rand() * (H - motif.h))]],
+    [variant(motif, false, false), () => [W - motif.w - 1, Math.floor(rand() * (H - motif.h))]],
+    [variant(motif, false, true), () => [W - motif.w - 1, Math.floor(rand() * (H - motif.h))]],
+    [variant(motif, true, false), () => [1, Math.floor(rand() * (H - motif.h))]],
+    [variant(motif, true, true), () => [1, Math.floor(rand() * (H - motif.h))]],
   ];
 
   const want = Math.max(1, Math.round(H / 90));
