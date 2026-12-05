@@ -67,6 +67,31 @@ async function loadMesh(url) {
   return { header, vertices: new Uint8Array(buf, 4 + hlen, header.quads * 4 * 16) };
 }
 
+// column-major 4x4 multiply (a * b)
+function mul(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+  }
+  return o;
+}
+
+// Is any part of this box (build px) inside the view? (clip-space test of its 8 corners)
+function boxVisible(m, b, off) {
+  let left = 0, right = 0, below = 0, above = 0, behind = 0, beyond = 0;
+  for (let i = 0; i < 8; i++) {
+    const x = (i & 1 ? b[5] : b[2]) + off, y = (i & 2 ? b[6] : b[3]) + off, z = (i & 4 ? b[7] : b[4]) + off;
+    const cx = m[0] * x + m[4] * y + m[8] * z + m[12];
+    const cy = m[1] * x + m[5] * y + m[9] * z + m[13];
+    const cz = m[2] * x + m[6] * y + m[10] * z + m[14];
+    const cw = m[3] * x + m[7] * y + m[11] * z + m[15];
+    if (cx < -cw) left++; if (cx > cw) right++;
+    if (cy < -cw) below++; if (cy > cw) above++;
+    if (cz < -cw) behind++; if (cz > cw) beyond++;
+  }
+  return left < 8 && right < 8 && below < 8 && above < 8 && behind < 8 && beyond < 8;
+}
+
 function compile(gl, type, src) {
   const s = gl.createShader(type);
   gl.shaderSource(s, src);
@@ -87,7 +112,9 @@ export async function startScene(opts, viewer, stage) {
   const canvas = document.createElement("canvas");
   canvas.className = "scene-bg";
   canvas.setAttribute("aria-hidden", "true");
-  const gl = canvas.getContext("webgl2", { antialias: true, alpha: false, powerPreference: "low-power" });
+  // No anti-aliasing and at most 1 pixel per screen pixel: it's a fogged, vignetted
+  // backdrop, and the skin viewer on top keeps its full sharpness.
+  const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, depth: true, powerPreference: "high-performance" });
   if (!gl) return null;
 
   const base = new URL(opts.file, location.href);
@@ -154,6 +181,10 @@ export async function startScene(opts, viewer, stage) {
     c * tx + s * tz, ty + FEET_Y, -s * tx + c * tz, 1,
   ]);
 
+  const chunks = header.chunks?.length ? header.chunks : [
+    [0, header.solidQuads, -1e6, -1e6, -1e6, 1e6, 1e6, 1e6],
+    ...(header.quads > header.solidQuads ? [[header.solidQuads, header.quads - header.solidQuads, -1e6, -1e6, -1e6, 1e6, 1e6, 1e6]] : []),
+  ];
   const fog = hexRgb(opts.fog || "#1d1610");
   gl.uniform1i(U("uTex"), 0);
   gl.uniformMatrix4fv(U("uModel"), false, model);
@@ -166,6 +197,10 @@ export async function startScene(opts, viewer, stage) {
   gl.enable(gl.DEPTH_TEST);
   gl.clearColor(fog[0], fog[1], fog[2], 1);
 
+  // With a world around the character, the camera stays above the floor (it can still look
+  // a little up from below the middle).
+  viewer.controls.maxPolarAngle = Math.PI / 2 + ((opts.minPitch ?? -15) * -Math.PI) / 180;
+
   // inside the page backdrop, over its drawn hall and under everything else
   (document.querySelector(".backdrop") || document.body).append(canvas);
   let last = "";
@@ -173,7 +208,7 @@ export async function startScene(opts, viewer, stage) {
 
   function frame() {
     requestAnimationFrame(frame);
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const dpr = Math.min(window.devicePixelRatio || 1, opts.maxPixelRatio ?? 1);
     const W = window.innerWidth, H = window.innerHeight;
     const r = stage.getBoundingClientRect();
     const cam = viewer.camera;
@@ -201,14 +236,23 @@ export async function startScene(opts, viewer, stage) {
     // would stand between them are left out, as a game camera would.
     gl.uniform1f(U("uClip"), cam.position.distanceTo(viewer.controls.target) * (opts.clearView ?? 0.75));
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    // only the chunks in view, neighbouring ones joined into one draw
+    const mvp = mul(proj, mul(new Float32Array(cam.matrixWorldInverse.elements), model));
+    const runs = [];
+    for (const ch of chunks) {
+      if (!boxVisible(mvp, ch, 0)) continue;
+      const last = runs[runs.length - 1];
+      if (last && last[0] + last[1] === ch[0] && (last[0] < header.solidQuads) === (ch[0] < header.solidQuads)) last[1] += ch[1];
+      else runs.push([ch[0], ch[1]]);
+    }
     // solid and cut-out (leaves, plants) first, then see-through (water, glass) blended
     gl.disable(gl.BLEND); gl.depthMask(true);
     gl.uniform1f(U("uCutout"), 0.5);
-    gl.drawElements(gl.TRIANGLES, header.solidQuads * 6, gl.UNSIGNED_INT, 0);
-    if (header.quads > header.solidQuads) {
+    for (const [first, n] of runs) if (first < header.solidQuads) gl.drawElements(gl.TRIANGLES, n * 6, gl.UNSIGNED_INT, first * 24);
+    if (runs.some(([first]) => first >= header.solidQuads)) {
       gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
       gl.uniform1f(U("uCutout"), 0.02);
-      gl.drawElements(gl.TRIANGLES, (header.quads - header.solidQuads) * 6, gl.UNSIGNED_INT, header.solidQuads * 6 * 4);
+      for (const [first, n] of runs) if (first >= header.solidQuads) gl.drawElements(gl.TRIANGLES, n * 6, gl.UNSIGNED_INT, first * 24);
     }
     canvas.classList.add("ready");
   }
