@@ -390,7 +390,9 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
     display: inline-grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0;
     background: none; border: 1px solid transparent; color: var(--gilt);
   }
-  .btn-menu[aria-expanded="true"] { color: var(--gilt-bright); border-color: var(--gilt-faint); }
+  .btn-menu img { width: 32px; height: 32px; image-rendering: pixelated; }
+  .btn-menu[aria-expanded="true"] { border-color: var(--gilt-faint); }
+  .btn-menu[aria-expanded="true"] img { filter: brightness(1.15); }
   .topbar-menu {
     display: none; position: absolute; top: 100%; right: 10px; z-index: 7;
     width: min(320px, calc(100vw - 20px)); max-height: calc(100vh - 90px); overflow-y: auto;
