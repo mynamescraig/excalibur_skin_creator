@@ -25,7 +25,9 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aUv;
 layout(location = 2) in float aTile;
 layout(location = 3) in float aShade;
-layout(location = 4) in float aLight;   // sky light * 16 + block light (Minecraft levels 0..15)
+layout(location = 4) in float aLight;   // v4: sky light * 16 (smooth, per corner); v3: sky * 16 + block
+layout(location = 5) in float aBlock;   // v4: block light * 16
+uniform bool uPacked;                   // v3 files: both levels packed in aLight
 uniform mat4 uProj, uView, uModel;
 uniform float uPosScale, uPosOffset, uUvScale;
 out vec2 vUv;
@@ -35,8 +37,8 @@ out vec3 vWorld;
 void main() {
   vec4 world = uModel * vec4(aPos * uPosScale + uPosOffset, 1.0);
   vWorld = world.xyz;
-  vSky = floor(aLight / 16.0);
-  vBlock = aLight - vSky * 16.0;
+  if (uPacked) { vSky = floor(aLight / 16.0); vBlock = aLight - vSky * 16.0; }
+  else { vSky = aLight / 16.0; vBlock = aBlock / 16.0; }
   vec4 eye = uView * world;
   vDist = length(eye.xyz);
   vUv = aUv * uUvScale;
@@ -167,7 +169,7 @@ export async function startScene(opts, viewer, stage) {
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
     const u = {};
-    for (const n of ["uProj", "uView", "uModel", "uPosScale", "uPosOffset", "uUvScale", "uTex", "uFog", "uFogDensity", "uTint", "uLantern"]) {
+    for (const n of ["uProj", "uView", "uModel", "uPosScale", "uPosOffset", "uUvScale", "uTex", "uFog", "uFogDensity", "uTint", "uLantern", "uPacked"]) {
       u[n] = gl.getUniformLocation(prog, n);
     }
     programs[kind] = { prog, u };
@@ -183,8 +185,12 @@ export async function startScene(opts, viewer, stage) {
   gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.UNSIGNED_SHORT, false, 16, 10);
   gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.UNSIGNED_BYTE, false, 16, 12);
   // light byte (files from before light was added: full daylight, no block light)
+  // v4: sky and block light per corner (smooth lighting); v3: packed in one byte; older: daylight
+  const packed = (header.version || 1) < 4;
   if ((header.version || 1) >= 3) { gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 1, gl.UNSIGNED_BYTE, false, 16, 13); }
   else { gl.disableVertexAttribArray(4); gl.vertexAttrib1f(4, 240); }
+  if (!packed) { gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 1, gl.UNSIGNED_BYTE, false, 16, 14); }
+  else { gl.disableVertexAttribArray(5); gl.vertexAttrib1f(5, 0); }
   const idx = new Uint32Array(header.quads * 6);
   for (let q = 0, v = 0, i = 0; q < header.quads; q++, v += 4) {
     idx[i++] = v; idx[i++] = v + 1; idx[i++] = v + 2;
@@ -330,6 +336,7 @@ export async function startScene(opts, viewer, stage) {
     gl.uniform1f(u.uPosOffset, header.posOffset);
     gl.uniform1f(u.uUvScale, header.uvScale);
     gl.uniform1f(u.uFogDensity, 1 / ((opts.fogDistance || 90) * 16));
+    gl.uniform1i(u.uPacked, packed ? 1 : 0);
   }
   gl.enable(gl.DEPTH_TEST);
   gl.clearColor(fog[0], fog[1], fog[2], 1);
