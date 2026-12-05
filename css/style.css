@@ -319,6 +319,8 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
 .seg-btn + .seg-btn { border-left: 1px solid var(--gilt-faint); }
 .seg-btn.active { color: var(--hall); background: var(--gilt); }
 .arm-width { margin-bottom: 22px; }
+.limb-side:not(:empty) { margin: 14px 0 4px; }
+.limb-side .seg { display: inline-flex; flex-wrap: wrap; }
 .arm-width .seg { display: inline-flex; }
 .bottombar-right .hint { max-width: 26ch; text-align: right; margin: 0; }
 

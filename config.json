@@ -38,6 +38,6 @@
     {"key": "style/outerwear", "label": "Outerwear", "palettes": "clothing"},
     {"key": "body/hair", "label": "Hair", "mirror": true, "shadowUnder": "body/eyes"},
     {"key": "style/headwear", "label": "Headwear", "palettes": "clothing"},
-    {"key": "style/accessories", "label": "Accessories", "onTopTick": true, "multi": true, "shade": true}
+    {"key": "style/accessories", "label": "Accessories", "onTopTick": true, "limbOptions": true, "multi": true, "shade": true}
   ]
 }
