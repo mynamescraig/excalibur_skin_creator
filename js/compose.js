@@ -243,10 +243,12 @@ export function oneSidedLimbs(src) {
 // Move ("swap") or copy ("copy") a one-sided arm/leg piece onto the other side, mirrored
 // so it sits the same way round (a bracelet's clasp stays on the outside). Everything
 // else in the part is left alone.
-export function moveLimbSide(src, mode, slim = false) {
+// For "copy", otherSrc (default: src) supplies the copy, so the two sides can sit at
+// different heights.
+export function moveLimbSide(src, mode, slim = false, otherSrc = src) {
   const sides = oneSidedLimbs(src);
   if (!Object.keys(sides).length) return src;
-  const mirrored = mirrorSkin(src, slim);
+  const mirrored = mirrorSkin(mode === "copy" ? otherSrc : src, slim);
   const out = new Uint8ClampedArray(src);
   for (const [kind, side] of Object.entries(sides)) {
     const other = side === "right" ? "left" : "right";

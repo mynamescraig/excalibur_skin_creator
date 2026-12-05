@@ -291,8 +291,16 @@ async function composeSelection(sel) {
       const slim = state.model === "slim";
       const prep = (p) => partPixels(p).then((px) => {
         if (px && cat.mirror && item.mirrored) px = C.mirrorSkin(px, slim);
-        if (px && cat.limbPosition && item.limbOffset) px = C.shiftLimbs(px, item.limbOffset, slim);
-        if (px && cat.limbSides0 && item.limbMode) px = C.moveLimbSide(px, item.limbMode, slim);
+        if (px && (cat.limbPosition || cat.limbSides0)) {
+          // Bangles/anklets: slide along the limb, then wear on the other side or both.
+          // With "both", each side has its own height (limbOffset / limbOffset2).
+          const mode = cat.limbSides0 ? item.limbMode : undefined;
+          const o1 = cat.limbPosition ? item.limbOffset || 0 : 0;
+          const o2 = mode === "copy" ? item.limbOffset2 ?? o1 : o1;
+          const drawn = o1 ? C.shiftLimbs(px, o1, slim) : px;
+          px = !mode ? drawn
+            : C.moveLimbSide(drawn, mode, slim, o2 === o1 ? drawn : C.shiftLimbs(px, o2, slim));
+        }
         return px;
       });
       const raw = prep(part);
@@ -576,6 +584,7 @@ function restore() {
         onTop: !!(cat.onTopTick && i.onTop),
         limbMode: cat.limbSides0 && ["swap", "copy"].includes(i.limbMode) ? i.limbMode : undefined,
         limbOffset: cat.limbPosition && Number.isInteger(i.limbOffset) ? Math.max(-11, Math.min(11, i.limbOffset)) : 0,
+        limbOffset2: cat.limbPosition && Number.isInteger(i.limbOffset2) ? Math.max(-11, Math.min(11, i.limbOffset2)) : undefined,
         sideSplit: !!(cat.sideSplit && i.sideSplit),
         part2: cat.sidePart && i.part2 && findPart(cat, i.part2) ? i.part2 : undefined,
         ownTone: !!(isLinked(key) && i.ownTone),
@@ -965,11 +974,23 @@ function limbPositionControl(cat, item) {
     if (!px || !wrap.isConnected) return;
     const range = C.limbShiftRange(px);
     if (!range || range.min === range.max) return;
-    item.limbOffset = Math.max(range.min, Math.min(range.max, item.limbOffset || 0));
+    const clamp = (v) => Math.max(range.min, Math.min(range.max, v || 0));
+    item.limbOffset = clamp(item.limbOffset);
+    // Worn on both sides: a slider for each side, so the pair needn't match.
+    const both = cat.limbSides0 && item.limbMode === "copy";
+    let sideLabels;
+    if (both) {
+      item.limbOffset2 = clamp(item.limbOffset2 ?? item.limbOffset);
+      const sides = C.oneSidedLimbs(px), kind = Object.keys(sides)[0];
+      const noun = kind === "arms" ? "arm" : "leg", drawn = sides[kind];
+      const other = drawn === "right" ? "left" : "right";
+      const cap = (w) => w[0].toUpperCase() + w.slice(1);
+      sideLabels = [`${cap(drawn)} ${noun}`, `${cap(other)} ${noun}`];
+    }
     wrap.append(adjustControl({
       title: "Position", ends: ["Up", "Down"], text: positionText,
-      keys: ["limbOffset", "limbOffset"], cat, item, min: range.min, max: range.max,
-      splitKey: "limbPosition", forceSplit: false,
+      keys: ["limbOffset", "limbOffset2"], cat, item, min: range.min, max: range.max,
+      splitKey: "limbPosition", forceSplit: both, sideLabels,
     }));
   });
   return wrap;
