@@ -1,6 +1,7 @@
 import * as C from "./compose.js";
 import { decodePNG, encodePNG } from "./png.js";
 import { initMusic } from "./music.js";
+import { startDiscord, inDiscord, mapUrl, openExternal, recipeLink, recipeFromAddress } from "./discord.js";
 import { CUSTOM_SET, MAX_CUSTOM, loadCustom, saveCustom, openMaker } from "./palettemaker.js";
 import { RECIPE_KEY, recipeText, readRecipe, rebuild, detectModel } from "./skinimport.js";
 import { startScene } from "./scene.js";
@@ -1828,6 +1829,14 @@ function currentRecipe() {
 }
 
 async function download() {
+  // Inside Discord a file can't be saved from its frame: open the creator in the browser with
+  // this skin loaded, ready to download there.
+  if (inDiscord) {
+    const link = await recipeLink(currentRecipe());
+    notice("Opening the creator in your browser, with this skin, to download it there…", [], 5000);
+    openExternal(link);
+    return;
+  }
   let blob = lastSkin ? await encodePNG(C.SKIN_W, C.SKIN_H, lastSkin, { [RECIPE_KEY]: recipeText(currentRecipe()) }).catch(() => null) : null;
   if (!blob) blob = await new Promise((r) => skinCanvas.toBlob(r, "image/png"));
   const a = el("a", { href: URL.createObjectURL(blob), download: "excalibur_skin.png" });
@@ -2241,6 +2250,7 @@ async function init() {
     $("#error .error-retry").addEventListener("click", () => location.reload());
     return;
   }
+  startDiscord(config.discord);   // only does anything when opened inside Discord
   tones = config.tones || C.DEFAULT_TONES;
   lut = C.buildToneLookup(tones);
   fixedColors = C.buildFixedColors(config.fixedColors ?? C.DEFAULT_FIXED_COLORS);
@@ -2259,7 +2269,7 @@ async function init() {
 
   for (const b of document.querySelectorAll("[data-view]")) b.addEventListener("click", () => setView(b.dataset.view));
   $("#btn-download").addEventListener("click", download);
-  initMusic(config.music, { versioned: (p) => p });
+  initMusic(config.music, { versioned: (p) => p, mapUrl });
   $("#btn-random").addEventListener("click", randomise);
   setupEnvironment();
   setupMenu();
@@ -2278,6 +2288,12 @@ async function init() {
   setupViewer();
   focusCamera(catByKey.get(state.active));
   setModel(state.model);
+  // a skin passed in the link (Discord's "Download skin" opens the creator in the browser this way)
+  const passed = await recipeFromAddress();
+  if (passed) {
+    applySaved(passed);
+    notice("Your skin from Discord is loaded.", [["Download skin", download], ["OK"]]);
+  }
 }
 
 if (document.readyState === "loading") {
