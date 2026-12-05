@@ -557,6 +557,17 @@ dialog.maker::backdrop { background: rgba(8, 6, 4, 0.72); }
   width: 72px; padding: 3px 6px; font: inherit; color: var(--bone);
   background: #241c14; border: 1px solid var(--gilt-faint);
 }
+.music-buttons { display: flex; justify-content: center; gap: 10px; margin: 12px 0 8px; }
+.music-btn {
+  min-width: 48px; height: 36px; padding: 0 10px; cursor: pointer;
+  background: #2a1f1b; border: 1px solid var(--gilt-faint); color: var(--gilt-bright);
+  font-size: 13px; letter-spacing: -2px;
+}
+.music-btn:hover { border-color: var(--gilt); color: var(--bone); }
+.music-btn.music-play { min-width: 64px; font-size: 15px; letter-spacing: 0; }
+.music-volume { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--ash); margin: 6px 0 10px; }
+.music-volume input { flex: 1; accent-color: var(--gilt); }
+#music-now { max-width: 60%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .env-link {
   margin-top: 10px; padding: 0; background: none; border: 0;
   font-size: 13px; color: var(--gilt); text-decoration: underline; text-underline-offset: 2px;
