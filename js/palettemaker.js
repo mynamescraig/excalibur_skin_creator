@@ -14,6 +14,10 @@ export const CUSTOM_SET = "_custom";
 
 // Average saturation per slot across the hand-made palettes, scaled so the peak is 1.
 const BELL = [0.46, 0.63, 0.79, 0.92, 1.0, 0.99, 0.86, 0.69];
+// The Excalibur curve: the measured averages themselves (66 hand-made palettes), slot by
+// slot. Lightness is CIE L*; chroma is the average across the colourful ones.
+export const CANON_L = [22.0, 27.9, 33.7, 40.1, 45.9, 51.2, 56.4, 61.8];
+export const CANON_C = [17.2, 23.8, 29.8, 34.5, 37.5, 37.0, 32.3, 26.0];
 const BASE_SLOT = 4;   // the picked colour becomes slot 5 (index 4), the most saturated one
 
 // ---------- colour maths (sRGB <-> CIE Lab / LCh, D65) ----------
@@ -62,8 +66,15 @@ export const rgbToHex = (c) => "#" + c.map((v) => v.toString(16).padStart(2, "0"
 // base: "#rrggbb"; contrast: total L* from darkest to lightest (default 40);
 // saturation: multiplier (1 = as picked); hueShift: degrees from darkest to lightest
 // (positive warms towards yellow for reds/oranges; it simply rotates the hue).
-export function makeRamp({ base = "#8a5a3c", contrast = 40, saturation = 1, hueShift = 0 } = {}) {
+// canon: follow the Excalibur curve 1:1 instead. Lightness and saturation come straight
+// from the measured averages (Saturation still scales it, 100% = exactly the curve); the
+// picked colour only supplies the hue. A grey pick stays grey.
+export function makeRamp({ base = "#8a5a3c", contrast = 40, saturation = 1, hueShift = 0, canon = false } = {}) {
   const [L0, C0, H0] = rgbToLch(hexToRgb(base));
+  if (canon) {
+    const grey = Math.min(1, C0 / 8);   // near-grey picks fade the colour out
+    return CANON_L.map((L, i) => lchToRgb(L, CANON_C[i] * saturation * grey, (H0 + hueShift * ((i - 3.5) / 7) + 360) % 360));
+  }
   const step = contrast / 7;
   let Ls = Array.from({ length: 8 }, (_, i) => L0 + (i - BASE_SLOT) * step);
   // keep the whole ramp inside black..white by sliding it, not squashing it
@@ -186,7 +197,8 @@ export function openMaker({ existing = null, count = 0, swatch = null, isProtect
         <input type="text" name="name" maxlength="24" placeholder="My palette" autocomplete="off"></label>
       <div class="maker-gen">
         <label class="maker-row"><span>Colour</span><input type="color" name="base"></label>
-        <label class="maker-row"><span>Contrast</span><input type="range" name="contrast" min="10" max="70" step="1"><output></output></label>
+        <label class="maker-row maker-canon"><span></span><span class="maker-tick"><input type="checkbox" name="canon"> Excalibur curve</span></label>
+        <label class="maker-row maker-contrast"><span>Contrast</span><input type="range" name="contrast" min="10" max="70" step="1"><output></output></label>
         <label class="maker-row"><span>Saturation</span><input type="range" name="saturation" min="0" max="1.6" step="0.05"><output></output></label>
         <label class="maker-row"><span>Hue shift</span><input type="range" name="hueShift" min="-60" max="60" step="1"><output></output></label>
       </div>
@@ -212,6 +224,7 @@ export function openMaker({ existing = null, count = 0, swatch = null, isProtect
   f.elements.contrast.value = draft.contrast;
   f.elements.saturation.value = draft.saturation;
   f.elements.hueShift.value = draft.hueShift;
+  f.elements.canon.checked = !!draft.canon;
 
   const strip = dlg.querySelector(".maker-strip"), icon = dlg.querySelector(".maker-icon");
   const noteEl = dlg.querySelector(".maker-note");
@@ -236,6 +249,8 @@ export function openMaker({ existing = null, count = 0, swatch = null, isProtect
     draft.contrast = Number(f.elements.contrast.value);
     draft.saturation = Number(f.elements.saturation.value);
     draft.hueShift = Number(f.elements.hueShift.value);
+    draft.canon = f.elements.canon.checked;
+    dlg.querySelector(".maker-contrast").hidden = draft.canon;   // the curve sets the lightness
     out("contrast", draft.contrast < 28 ? "Soft" : draft.contrast > 52 ? "Strong" : "Medium");
     out("saturation", `${Math.round(draft.saturation * 100)}%`);
     out("hueShift", draft.hueShift === 0 ? "None" : `${draft.hueShift > 0 ? "+" : ""}${draft.hueShift}°`);
@@ -272,7 +287,7 @@ export function openMaker({ existing = null, count = 0, swatch = null, isProtect
     const p = {
       id: existing?.id || `c${Date.now().toString(36)}`,
       name: draft.name || `Custom ${count + 1}`,
-      base: draft.base, contrast: draft.contrast, saturation: draft.saturation, hueShift: draft.hueShift,
+      base: draft.base, contrast: draft.contrast, saturation: draft.saturation, hueShift: draft.hueShift, canon: draft.canon || undefined,
       colors: draft.colors, imported: imported || undefined, source: imported ? draft.source : undefined,
     };
     onSave?.(p);
