@@ -1,6 +1,7 @@
 import * as C from "./compose.js";
 import { decodePNG, encodePNG } from "./png.js";
 import { initMusic } from "./music.js";
+import { CUSTOM_SET, MAX_CUSTOM, loadCustom, saveCustom, openMaker } from "./palettemaker.js";
 import { createCheckOutAnimation } from "./animate.js";
 import { initPixelFx } from "./pixelfx.js";
 
@@ -210,6 +211,7 @@ async function paletteColors(ref) {
 // Colours of a palette entry from the manifest ({ file, v }).
 async function colorsOf(pal) {
   if (!pal) return C.greyPalette(tones);
+  if (pal.colors) return pal.colors;          // a palette made in the palette maker
   const im = await loadImageData(versioned(pal.file, pal.v));
   if (!im) return C.greyPalette(tones);
   return C.readPalette(im.data, im.w, im.h, tones.length);
@@ -920,7 +922,11 @@ async function swatchIcon(colors) {
 // The base palette (assets/palettes/base.png, the grey tone key) is offered in every
 // colour row: picking it leaves a part in its drawn greys.
 const BASE_SET = "_base";
-const withBase = (list) => (paletteCats[BASE_SET] ? [...list, ...paletteCats[BASE_SET]] : list);
+// Base and the player's own palettes (palette maker) are offered in every category.
+const withBase = (list) => [...list, ...(paletteCats[BASE_SET] || []), ...(paletteCats[CUSTOM_SET] || [])];
+function registerCustom() {
+  paletteCats[CUSTOM_SET] = loadCustom().map((p) => ({ id: p.id, name: p.name, cat: CUSTOM_SET, colors: p.colors, saved: p }));
+}
 
 // The left eye's palette: undefined = same as the right eye, null = unpainted.
 // Fixed-colour map with the eye whites (sclera key) set to a palette's average colour.
@@ -1010,6 +1016,63 @@ function ownToneControl(cat, item, own, ownKey) {
   wrap.append(row);
   wrap.append(moreColours(ownKey, activeL, nameEl, pickL, "morePalettesL"));
   return wrap;
+}
+
+// ---------- palette maker ----------
+// "＋ New palette" (and "Edit" when the current colour is one of the player's own) under
+// the colour row. Saved palettes then appear in every category's colours.
+function customPaletteControls(item) {
+  const saved = paletteCats[CUSTOM_SET] || [];
+  const wrap = el("div", { class: "custom-palettes" });
+  const full = saved.length >= MAX_CUSTOM;
+  wrap.append(el("button", {
+    type: "button", class: "maker-open", disabled: full,
+    title: full ? `You have ${MAX_CUSTOM} saved palettes; delete one to make another` : "Make your own palette from one colour",
+    on: { click: () => openPaletteMaker(null) },
+  }, full ? `Palettes full (${MAX_CUSTOM}/${MAX_CUSTOM})` : "＋ New palette"));
+  const mine = item.pal?.cat === CUSTOM_SET && saved.find((p) => p.id === item.pal.id);
+  if (mine) {
+    wrap.append(el("button", { type: "button", class: "maker-open", on: { click: () => openPaletteMaker(mine.saved) } },
+      `Edit ${mine.name}`));
+  }
+  return wrap;
+}
+
+function openPaletteMaker(existing) {
+  openMaker({
+    existing, count: (paletteCats[CUSTOM_SET] || []).length, swatch: swatchIcon,
+    onSave: (p) => {
+      const list = loadCustom();
+      const at = list.findIndex((x) => x.id === p.id);
+      if (at >= 0) list[at] = p; else list.push(p);
+      if (!saveCustom(list)) { console.warn("Couldn't save the palette (browser storage unavailable)"); }
+      registerCustom();
+      swatchCache.clear();
+      if (at < 0) pickPalette({ cat: CUSTOM_SET, id: p.id });   // new: use it straight away
+      else changed();
+    },
+    onDelete: (p) => {
+      saveCustom(loadCustom().filter((x) => x.id !== p.id));
+      registerCustom();
+      forgetPalette({ cat: CUSTOM_SET, id: p.id });
+      changed();
+    },
+  });
+}
+
+// After a palette is deleted, anything using it falls back: a part's main colour to its
+// category default, a linked set (skin) to its first palette, secondary colours to "same
+// as the main colour".
+function forgetPalette(ref) {
+  const gone = (r) => r && r.cat === ref.cat && r.id === ref.id;
+  for (const [set, r] of Object.entries(state.linked)) if (gone(r)) delete state.linked[set];
+  for (const [key, items] of Object.entries(state.sel)) {
+    for (const i of items) {
+      if (gone(i.pal)) i.pal = isLinked(key) && !i.ownTone ? (state.linked[paletteSet(key)] ?? defaultPalette(key)) : defaultPalette(key);
+      for (const k of ["pal2", "palL", "scleraPal", "scleraPal2"]) if (gone(i[k])) i[k] = undefined;
+      for (const l of Object.values(i.layers || {})) if (gone(l.pal)) l.pal = undefined;
+    }
+  }
 }
 
 // Extra colour layers for the chosen part (hair highlights and temples): a tick for each
@@ -1440,6 +1503,7 @@ function renderPalettes() {
   if (own.length) for (const p of own) row.append(gem({ cat: p.cat ?? ownKey, id: p.id }, p.name, item.pal, nameEl));
   else if (!cat.follows) row.append(el("p", { class: "hint" }, `No palettes in ${config.paths?.palettes ?? "palettes"}/${ownKey}/ yet.`));
   box.append(row);
+  box.append(customPaletteControls(item));
   if ((cat.heterochromia && item.hetero) || (cat.limbSides && item.ownTone && item.sideTones)) {
     box.append(moreColours(ownKey, item.pal, nameEl, pickPalette, "morePalettes"));
   }
@@ -1476,7 +1540,7 @@ function moreColours(ownKey, activeRef, nameEl, onPick, flagKey) {
   const open = !!state[flagKey];
   const rank = (k) => { const i = cats.findIndex((c) => c.key === k); return i < 0 ? Infinity : i; };
   const otherKeys = Object.keys(paletteCats)
-    .filter((k) => k !== ownKey && k !== BASE_SET && paletteCats[k].length)
+    .filter((k) => k !== ownKey && k !== BASE_SET && k !== CUSTOM_SET && paletteCats[k].length)
     .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   wrap.append(el("button", {
     type: "button", class: "more-toggle", "aria-expanded": String(open),
@@ -1718,6 +1782,7 @@ function buildCategories() {
   if (config.basePalette) {
     paletteCats[BASE_SET] = [{ id: "base", name: config.basePalette.name || "Base", file: config.basePalette.file, cat: BASE_SET }];
   }
+  registerCustom();
 }
 
 // Menu order: config "menu" lists sections (e.g. Head, Body, Clothing) and the
