@@ -381,15 +381,21 @@ async function composeSelection(sel) {
   const byCat = new Map();   // catKey -> layers drawn at that category's place
   const under = new Map();   // catKey -> shadow layers drawn just beneath that category
   const lifted = new Map();  // catKey -> layers moved up to just after that category
+  const aboveShadows = cats.find((c) => c.aboveShadows && selOf(c.key, sel).length) || null;
   for (const [cat, pixels, palette, shade, fixed, item] of await Promise.all(jobs)) {
     if (!pixels) continue;
     let main = pixels;
     // "shadowUnder": this part's shadower pixels go beneath another category (e.g.
     // eyebrow shadows under the eyes) while the rest stays at its own place.
-    if (cat.shadowUnder && shadowerSlots) {
+    // "aboveShadows" (markings): every part drawn after it has its shadower pixels moved
+    // to just below it instead, so a scar or tattoo shows over hair, eyebrow and other
+    // shadows (the parts themselves still cover it).
+    const order = cats.indexOf(cat);
+    const shadowTo = aboveShadows && order > cats.indexOf(aboveShadows) ? aboveShadows.key : cat.shadowUnder;
+    if (shadowTo && shadowerSlots) {
       const [shadow, rest] = C.splitByKey(pixels, shadowerSlots);
-      if (!under.has(cat.shadowUnder)) under.set(cat.shadowUnder, []);
-      under.get(cat.shadowUnder).push({ pixels: shadow, palette, shade, fixed, order: cats.indexOf(cat) });
+      if (!under.has(shadowTo)) under.set(shadowTo, []);
+      under.get(shadowTo).push({ pixels: shadow, palette, shade, fixed, order });
       main = rest;
     }
     if (!byCat.has(cat.key)) byCat.set(cat.key, []);
@@ -1544,7 +1550,9 @@ function renderPalettes() {
   box.append(el("div", { class: "palettes-head" }, el("h3", {}, heading), nameEl));
 
   const ownKey = paletteSet(cat.key);
-  const own = withBase(paletteCats[ownKey] || []);
+  // "extraPalettes": other sets offered in this category's row too (markings: skin tones)
+  const extra = (cat.extraPalettes || []).flatMap((k) => (paletteCats[k] || []).map((p) => ({ ...p, cat: p.cat ?? k })));
+  const own = withBase([...(paletteCats[ownKey] || []), ...extra]);
   const row = el("div", { class: "gem-row" });
   if (cat.follows) row.append(gem({ follow: cat.follows }, followLabel(cat.follows), item.pal, nameEl));
   if (own.length) for (const p of own) row.append(gem({ cat: p.cat ?? ownKey, id: p.id }, p.name, item.pal, nameEl));
@@ -1805,11 +1813,13 @@ function buildCategories() {
       focus: cfg.focus,
       shade: !!cfg.shade,
       follows: cfg.follows,
+      extraPalettes: cfg.extraPalettes || null,
       shadowUnder: cfg.shadowUnder,
       heterochromia: !!cfg.heterochromia,
       sclera: !!cfg.sclera,
       mirror: !!cfg.mirror,
       slide: !!cfg.slide,
+      aboveShadows: !!cfg.aboveShadows,
       layers: cfg.layers || null,
       onTopTick: !!cfg.onTopTick,
       overHair: cfg.overHairTick ? cfg.overHairTick.after || "body/hair" : null,

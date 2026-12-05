@@ -27,7 +27,7 @@
     {"key": "body/arms", "label": "Arms", "palettes": "skin", "required": true, "limbSides": "arms"},
     {"key": "body/legs", "label": "Legs", "palettes": "skin", "required": true, "limbSides": "legs"},
     {"key": "body/ears", "label": "Ears", "palettes": "skin", "overHairTick": {"after": "body/hair"}},
-    {"key": "body/markings", "label": "Markings", "multi": true, "slide": true, "mirror": true},
+    {"key": "body/markings", "label": "Markings", "multi": true, "slide": true, "mirror": true, "aboveShadows": true, "follows": "skin", "extraPalettes": ["skin"]},
     {"key": "body/eyes", "label": "Eyes", "heterochromia": true, "sclera": true, "shade": true, "position": {"min": -1, "max": 2}},
     {"key": "body/eyebrows", "label": "Eyebrows", "palettes": "body/hair", "shade": true, "shadowUnder": "body/eyes", "position": {"min": -2, "max": 2}, "sideSplit": true, "sidePart": true, "followsPosition": "body/eyes"},
     {"key": "body/mouths", "label": "Mouth", "follows": "skin", "position": {"min": -1, "max": 1}},
