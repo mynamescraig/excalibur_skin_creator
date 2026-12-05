@@ -72,7 +72,7 @@ if cfg_path.exists():
     cfg_text = cfg_path.read_text(encoding="utf-8")
     cfg = json.loads(cfg_text)
     scene = cfg.get("scene") or {}
-    for key in ("file", "lantern", "shadow", "sky"):
+    for key in ("file", "lantern", "shadow", "particles", "sky"):
         v = scene.get(key)
         if isinstance(v, str):
             stamped = stamp(v.rstrip("/")) if key == "sky" else stamp(v)

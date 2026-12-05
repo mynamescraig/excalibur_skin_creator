@@ -4,7 +4,7 @@
   "tones": [87, 111, 135, 159, 183, 207, 231, 255],
   "fixedColors": {"#ff0000": "#ffffff"},
   "sclera": {"key": "#ff0000"},
-  "scene": {"file": "scene/vyraj.bin.gz", "stand": [78.5, 74, 68.5], "facing": 0, "fog": "#1d1610", "fogDistance": 90, "dim": 0.9, "sky": "scene/sky/", "time": "local", "lantern": "scene/lantern.json", "shadow": "scene/shadow.png"},
+  "scene": {"file": "scene/vyraj.bin.gz", "stand": [78.5, 74, 68.5], "facing": 0, "fog": "#1d1610", "fogDistance": 90, "dim": 0.9, "sky": "scene/sky/", "time": "local", "lantern": "scene/lantern.json", "shadow": "scene/shadow.png", "particles": "scene/vyraj.particles.json"},
   "fallbacks": [{"part": "underwear", "palette": "linen", "unless": "style/bottoms"}],
   "paletteIcon": "assets/program/palette_swatch.png",
   "basePalette": {"file": "assets/palettes/base.png", "name": "Base"},
