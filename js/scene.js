@@ -1,9 +1,17 @@
-// Background scene: a Minecraft build (made with tools/schem2web.py) drawn behind the whole
-// page and seen through the skin viewer's own camera, so turning the character turns the
-// world around them, at true Minecraft scale (1 skin pixel = 1/16 block).
+// Background scene: a Minecraft build (made with schem2web.py) drawn behind the whole page and
+// seen through the skin viewer's own camera, so turning the character turns the world around
+// them, at true Minecraft scale (1 skin pixel = 1/16 block).
 //
-// Plain WebGL2 on its own canvas: no depth shared with the skin viewer, so the character
-// always shows in front. Draws only when the camera or the layout changes.
+// Plain WebGL2 on its own canvas: no depth shared with the skin viewer, so the character always
+// shows in front. Kept cheap:
+//  - draws only when the camera or the layout changes,
+//  - only the 16-block chunks in view, nearest first (hidden pixels are skipped early),
+//  - solid blocks use a shader without the cut-out test, which would slow every pixel,
+//  - renders at a lower resolution while frames are slow (e.g. while dragging), at the
+//    screen's full sharpness once the camera rests.
+// The camera can't go into blocks: if something is behind it, it slides in towards the
+// character (like a game camera), and goes back out when there's room.
+// Add ?scenestats to the address to see frame rate, resolution and what's drawn.
 
 import { decodePNG } from "./png.js";
 
@@ -18,8 +26,7 @@ out vec2 vUv;
 flat out float vTile;
 out float vShade, vDist;
 void main() {
-  vec4 world = uModel * vec4(aPos * uPosScale + uPosOffset, 1.0);
-  vec4 eye = uView * world;
+  vec4 eye = uView * (uModel * vec4(aPos * uPosScale + uPosOffset, 1.0));
   vDist = length(eye.xyz);
   vUv = aUv * uUvScale;
   vTile = aTile;
@@ -27,32 +34,40 @@ void main() {
   gl_Position = uProj * eye;
 }`;
 
-const FRAG = `#version 300 es
-precision highp float;
-precision highp sampler2DArray;
+const FRAG = (kind) => `#version 300 es
+#define ${kind}
+precision mediump float;
+precision mediump sampler2DArray;
 uniform sampler2DArray uTex;
 uniform vec3 uFog;
-uniform float uFogDensity, uDim, uCutout;
+uniform float uFogDensity, uDim;
 uniform vec3 uVignette;   // stage centre (px), radius (px)
-uniform float uClip;      // nothing drawn this close to the camera (keeps the view of the character clear)
 in vec2 vUv;
 flat in float vTile;
 in float vShade, vDist;
 out vec4 outColor;
 void main() {
-  if (vDist < uClip) discard;
   vec4 c = texture(uTex, vec3(vUv, vTile));
-  if (c.a < uCutout) discard;
+#ifdef CUTOUT
+  if (c.a < 0.5) discard;
+#endif
+#ifdef BLEND
+  if (c.a < 0.02) discard;
+#endif
   vec3 rgb = c.rgb * vShade * uDim;
   float fog = 1.0 - exp(-pow(vDist * uFogDensity, 2.0));
   rgb = mix(rgb, uFog, clamp(fog, 0.0, 1.0));
   // darker towards the edges, so the panels stay easy to read
   float d = length(gl_FragCoord.xy - uVignette.xy) / uVignette.z;
   rgb = mix(rgb, uFog * 0.6, smoothstep(0.35, 1.25, d) * 0.85);
-  outColor = vec4(rgb, uCutout > 0.4 ? 1.0 : c.a);
+#ifdef BLEND
+  outColor = vec4(rgb, c.a);
+#else
+  outColor = vec4(rgb, 1.0);
+#endif
 }`;
 
-// Read a .bin (optionally .bin.gz) mesh made by schem2web.py.
+// Read a .bin (optionally gzipped) mesh made by schem2web.py.
 async function loadMesh(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
@@ -64,7 +79,13 @@ async function loadMesh(url) {
   }
   const hlen = new DataView(buf).getUint32(0, true);
   const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hlen)));
-  return { header, vertices: new Uint8Array(buf, 4 + hlen, header.quads * 4 * 16) };
+  const start = 4 + hlen;
+  const col = header.collision;
+  return {
+    header,
+    vertices: new Uint8Array(buf, start, header.quads * 4 * 16),
+    collision: col ? new Uint8Array(buf, start + col.offset, col.bytes) : null,
+  };
 }
 
 // column-major 4x4 multiply (a * b)
@@ -77,10 +98,10 @@ function mul(a, b) {
 }
 
 // Is any part of this box (build px) inside the view? (clip-space test of its 8 corners)
-function boxVisible(m, b, off) {
+function boxVisible(m, b) {
   let left = 0, right = 0, below = 0, above = 0, behind = 0, beyond = 0;
   for (let i = 0; i < 8; i++) {
-    const x = (i & 1 ? b[5] : b[2]) + off, y = (i & 2 ? b[6] : b[3]) + off, z = (i & 4 ? b[7] : b[4]) + off;
+    const x = i & 1 ? b[5] : b[2], y = i & 2 ? b[6] : b[3], z = i & 4 ? b[7] : b[4];
     const cx = m[0] * x + m[4] * y + m[8] * z + m[12];
     const cy = m[1] * x + m[5] * y + m[9] * z + m[13];
     const cz = m[2] * x + m[6] * y + m[10] * z + m[14];
@@ -105,33 +126,38 @@ function hexRgb(hex) {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
-// opts: { file, stand: [x, y, z] (blocks, from the build's corner; y = the floor the feet
-// rest on), facing (degrees, turns the build around the standing spot), fog, fogDistance
-// (blocks), dim (0..1) }, viewer (skinview3d), stage (element the viewer fills).
+// opts: { file, stand: [x, y, z] (blocks, from the build's corner; y = the floor the feet rest
+// on), facing (degrees), fog, fogDistance (blocks), dim (0..1), minPitch,
+// maxPixelRatio }, viewer (skinview3d), stage (element the viewer fills).
 export async function startScene(opts, viewer, stage) {
   const canvas = document.createElement("canvas");
   canvas.className = "scene-bg";
   canvas.setAttribute("aria-hidden", "true");
-  // No anti-aliasing and at most 1 pixel per screen pixel: it's a fogged, vignetted
-  // backdrop, and the skin viewer on top keeps its full sharpness.
   const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, depth: true, powerPreference: "high-performance" });
   if (!gl) return null;
 
   const base = new URL(opts.file, location.href);
-  const { header, vertices } = await loadMesh(base.href);
+  const { header, vertices, collision } = await loadMesh(base.href);
   const atlasRes = await fetch(new URL(header.atlas + base.search, base).href);
   const atlas = await decodePNG(await atlasRes.arrayBuffer());
 
-  // program
-  const prog = gl.createProgram();
-  gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, VERT));
-  gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, FRAG));
-  gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
-  gl.useProgram(prog);
-  const U = (n) => gl.getUniformLocation(prog, n);
+  // three shader variants: solid (no cut-out test), cut-out (leaves...), see-through (glass...)
+  const vert = compile(gl, gl.VERTEX_SHADER, VERT);
+  const programs = {};
+  for (const kind of ["SOLID", "CUTOUT", "BLEND"]) {
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vert);
+    gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, FRAG(kind)));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    const u = {};
+    for (const n of ["uProj", "uView", "uModel", "uPosScale", "uPosOffset", "uUvScale", "uTex", "uFog", "uFogDensity", "uDim", "uVignette"]) {
+      u[n] = gl.getUniformLocation(prog, n);
+    }
+    programs[kind] = { prog, u };
+  }
 
-  // geometry: 16 bytes per vertex (pos u16x3, uv u16x2, tile u16, shade u8, spare u8)
+  // geometry: 16 bytes per vertex (pos u16x3, uv u16x2, tile u16, shade u8, spare)
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -157,23 +183,19 @@ export async function startScene(opts, viewer, stage) {
       layers.set(atlas.data.subarray(from, from + S * 4), (t * S + y) * S * 4);
     }
   }
-  const tex = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, gl.createTexture());
   gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, S, S, header.tiles, 0, gl.RGBA, gl.UNSIGNED_BYTE, layers);
   gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
   gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_LINEAR);
   gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
   gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
-  const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
-  if (aniso) gl.texParameterf(gl.TEXTURE_2D_ARRAY, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
 
   // place the build so the standing spot is under the character's feet
   const FEET_Y = -16;   // skinview3d's player stands on y = -16 (its units are skin pixels)
   const [sx, sy, sz] = opts.stand || [header.sizeBlocks[0] / 2, 0, header.sizeBlocks[2] / 2];
   const a = ((opts.facing || 0) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
   const tx = -sx * 16, ty = -sy * 16, tz = -sz * 16;
-  // model = rotateY(facing) * translate(-stand) then lifted to the feet
   const model = new Float32Array([
     c, 0, -s, 0,
     0, 1, 0, 0,
@@ -181,19 +203,69 @@ export async function startScene(opts, viewer, stage) {
     c * tx + s * tz, ty + FEET_Y, -s * tx + c * tz, 1,
   ]);
 
-  const chunks = header.chunks?.length ? header.chunks : [
-    [0, header.solidQuads, -1e6, -1e6, -1e6, 1e6, 1e6, 1e6],
-    ...(header.quads > header.solidQuads ? [[header.solidQuads, header.quads - header.solidQuads, -1e6, -1e6, -1e6, 1e6, 1e6, 1e6]] : []),
-  ];
+  // ---- camera collision: keep the skin viewer's camera out of blocks
+  // world (viewer units) -> blocks from the build's corner
+  const toBlock = (x, y, z) => {
+    const dx = x - model[12], dy = y - model[13], dz = z - model[14];
+    return [(c * dx + -s * dz) / 16, dy / 16, (s * dx + c * dz) / 16];   // inverse of the rotation
+  };
+  const [bx, by, bz] = header.sizeBlocks;
+  const blocked = (p) => {
+    const x = Math.floor(p[0]), y = Math.floor(p[1]), z = Math.floor(p[2]);
+    if (x < 0 || y < 0 || z < 0 || x >= bx || y >= by || z >= bz) return false;
+    const i = (x * by + y) * bz + z;
+    return !!(collision[i >> 3] & (1 << (i & 7)));
+  };
+  let wanted = null, placed = null;   // the distance the user chose, and the one we last set
+  function collide() {
+    const cam = viewer.camera, t = viewer.controls.target;
+    const dx = cam.position.x - t.x, dy = cam.position.y - t.y, dz = cam.position.z - t.z;
+    const dist = Math.hypot(dx, dy, dz);
+    if (!dist) return;
+    // a distance we didn't set came from the user (zoom) or the focus animation
+    if (placed === null || Math.abs(dist - placed) > 0.01) wanted = dist;
+    const ux = dx / dist, uy = dy / dist, uz = dz / dist;
+    let free = wanted;
+    for (let d = 0; d <= wanted + 6; d += 0.8) {   // 0.8 px = 1/20 block steps
+      if (blocked(toBlock(t.x + ux * d, t.y + uy * d, t.z + uz * d))) { free = Math.max(3, d - 6); break; }
+    }
+    const want = Math.min(wanted, free);
+    if (Math.abs(want - dist) > 0.01) {
+      cam.position.set(t.x + ux * want, t.y + uy * want, t.z + uz * want);
+      cam.updateMatrixWorld();
+    }
+    placed = want;
+  }
+  if (collision && typeof viewer.render === "function") {
+    const render = viewer.render.bind(viewer);
+    viewer.render = () => { collide(); render(); };   // after the controls move it, before drawing
+  }
+
+  // chunks: [first quad, quads, box (px)] plus kind and world-space centre for sorting
+  const opaqueEnd = header.opaqueQuads ?? header.solidQuads, solidEnd = header.solidQuads;
+  const chunks = (header.chunks?.length ? header.chunks : [[0, header.quads, -1e6, -1e6, -1e6, 1e6, 1e6, 1e6]]).map((ch) => {
+    const mx = (ch[2] + ch[5]) / 2, my = (ch[3] + ch[6]) / 2, mz = (ch[4] + ch[7]) / 2;
+    return {
+      box: ch, first: ch[0], count: ch[1],
+      kind: ch[0] < opaqueEnd ? "SOLID" : ch[0] < solidEnd ? "CUTOUT" : "BLEND",
+      cx: model[0] * mx + model[4] * my + model[8] * mz + model[12],
+      cy: model[1] * mx + model[5] * my + model[9] * mz + model[13],
+      cz: model[2] * mx + model[6] * my + model[10] * mz + model[14],
+    };
+  });
+
   const fog = hexRgb(opts.fog || "#1d1610");
-  gl.uniform1i(U("uTex"), 0);
-  gl.uniformMatrix4fv(U("uModel"), false, model);
-  gl.uniform1f(U("uPosScale"), header.posScale);
-  gl.uniform1f(U("uPosOffset"), header.posOffset);
-  gl.uniform1f(U("uUvScale"), header.uvScale);
-  gl.uniform3fv(U("uFog"), fog);
-  gl.uniform1f(U("uFogDensity"), 1 / ((opts.fogDistance || 90) * 16));
-  gl.uniform1f(U("uDim"), opts.dim ?? 0.8);
+  for (const { prog, u } of Object.values(programs)) {
+    gl.useProgram(prog);
+    gl.uniform1i(u.uTex, 0);
+    gl.uniformMatrix4fv(u.uModel, false, model);
+    gl.uniform1f(u.uPosScale, header.posScale);
+    gl.uniform1f(u.uPosOffset, header.posOffset);
+    gl.uniform1f(u.uUvScale, header.uvScale);
+    gl.uniform3fv(u.uFog, fog);
+    gl.uniform1f(u.uFogDensity, 1 / ((opts.fogDistance || 90) * 16));
+    gl.uniform1f(u.uDim, opts.dim ?? 0.8);
+  }
   gl.enable(gl.DEPTH_TEST);
   gl.clearColor(fog[0], fog[1], fog[2], 1);
 
@@ -203,61 +275,99 @@ export async function startScene(opts, viewer, stage) {
 
   // inside the page backdrop, over its drawn hall and under everything else
   (document.querySelector(".backdrop") || document.body).append(canvas);
-  let last = "";
+
+  // the stage's place on screen, measured only when it can change
+  let rect = stage.getBoundingClientRect();
+  const remeasure = () => { rect = stage.getBoundingClientRect(); };
+  new ResizeObserver(remeasure).observe(stage);
+  addEventListener("resize", remeasure);
+  addEventListener("scroll", remeasure, { passive: true });
+
+  const stats = /[?&]scenestats\b/.test(location.search) ? document.createElement("div") : null;
+  if (stats) {
+    stats.style.cssText = "position:fixed;left:8px;bottom:8px;z-index:99;font:12px monospace;color:#fff;background:#000a;padding:4px 6px;pointer-events:none";
+    document.body.append(stats);
+  }
+
+  // full screen sharpness at rest (high-DPI screens included, up to 2x)
+  const maxRatio = () => Math.min(window.devicePixelRatio || 1, opts.maxPixelRatio ?? 2);
+  let scale = 1;            // drops while frames are slow, back to 1 when they're quick
+  let lastKey = "", lastDrawn = 0, lastChange = 0, drawnScale = 1, avg = 16;
   const proj = new Float32Array(16);
 
-  function frame() {
+  function frame(now) {
     requestAnimationFrame(frame);
-    const dpr = Math.min(window.devicePixelRatio || 1, opts.maxPixelRatio ?? 1);
-    const W = window.innerWidth, H = window.innerHeight;
-    const r = stage.getBoundingClientRect();
     const cam = viewer.camera;
     cam.updateMatrixWorld();
-    const key = `${W}x${H}@${dpr}|${r.left},${r.top},${r.width},${r.height}|${cam.fov}|${cam.matrixWorldInverse.elements.join(",")}`;
-    if (key === last) return;   // nothing moved: keep the last picture
-    last = key;
-    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
-      canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    const W = window.innerWidth, H = window.innerHeight;
+    const r = rect;
+    const key = `${W}x${H}@${window.devicePixelRatio}|${r.left},${r.top},${r.width},${r.height}|${cam.fov}|${cam.matrixWorldInverse.elements.join(",")}`;
+    const moved = key !== lastKey;
+    if (moved) { lastKey = key; lastChange = now; }
+    // still: one sharp redraw once the camera has rested a moment
+    const settle = !moved && drawnScale < 1 && now - lastChange > 250;
+    if (!moved && !settle) return;
+
+    // frame-time based resolution while moving
+    if (moved && now - lastDrawn < 100) {
+      avg = avg * 0.8 + (now - lastDrawn) * 0.2;
+      if (avg > 24) scale = Math.max(0.45, scale * 0.9);
+      else if (avg < 18) scale = Math.min(1, scale * 1.04);
     }
+    lastDrawn = now;
+    const use = settle ? 1 : scale;
+    drawnScale = use;
+    const ratio = maxRatio() * use;
+    const cw = Math.max(1, Math.round(W * ratio)), ch = Math.max(1, Math.round(H * ratio));
+    if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+
     // Same scale as the skin viewer (which fills the stage), centred on the stage.
     const f = (1 / Math.tan((cam.fov * Math.PI) / 360)) * (r.height / H);
     const ox = ((r.left + r.width / 2) - W / 2) / (W / 2), oy = -((r.top + r.height / 2) - H / 2) / (H / 2);
-    const near = 4, far = 16 * 600;
+    const near = 2;
+    const far = 16 * 400;
     proj.fill(0);
     proj[0] = f / (W / H); proj[5] = f;
     proj[8] = -ox; proj[9] = -oy;
     proj[10] = -(far + near) / (far - near); proj[11] = -1;
     proj[14] = (-2 * far * near) / (far - near);
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.uniform3f(U("uVignette"), (r.left + r.width / 2) * dpr, (H - (r.top + r.height / 2)) * dpr, Math.max(W, H) * 0.6 * dpr);
-    gl.uniformMatrix4fv(U("uProj"), false, proj);
-    gl.uniformMatrix4fv(U("uView"), false, new Float32Array(cam.matrixWorldInverse.elements));
-    // A bubble around the camera, most of the way to the character: walls and trees that
-    // would stand between them are left out, as a game camera would.
-    gl.uniform1f(U("uClip"), cam.position.distanceTo(viewer.controls.target) * (opts.clearView ?? 0.75));
+    const view = new Float32Array(cam.matrixWorldInverse.elements);
+    const mvp = mul(proj, mul(view, model));
+
+    gl.viewport(0, 0, cw, ch);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    // only the chunks in view, neighbouring ones joined into one draw
-    const mvp = mul(proj, mul(new Float32Array(cam.matrixWorldInverse.elements), model));
-    const runs = [];
-    for (const ch of chunks) {
-      if (!boxVisible(mvp, ch, 0)) continue;
-      const last = runs[runs.length - 1];
-      if (last && last[0] + last[1] === ch[0] && (last[0] < header.solidQuads) === (ch[0] < header.solidQuads)) last[1] += ch[1];
-      else runs.push([ch[0], ch[1]]);
+    const px = cam.position.x, py = cam.position.y, pz = cam.position.z;
+    const visible = { SOLID: [], CUTOUT: [], BLEND: [] };
+    let drawnQuads = 0;
+    for (const chk of chunks) {
+      if (!boxVisible(mvp, chk.box)) continue;
+      chk.d = (chk.cx - px) ** 2 + (chk.cy - py) ** 2 + (chk.cz - pz) ** 2;
+      visible[chk.kind].push(chk);
+      drawnQuads += chk.count;
     }
-    // solid and cut-out (leaves, plants) first, then see-through (water, glass) blended
+    const vig = [(r.left + r.width / 2) * ratio, (H - (r.top + r.height / 2)) * ratio, Math.max(W, H) * 0.6 * ratio];
+    const pass = (kind, list) => {
+      if (!list.length) return;
+      const { prog, u } = programs[kind];
+      gl.useProgram(prog);
+      gl.uniformMatrix4fv(u.uProj, false, proj);
+      gl.uniformMatrix4fv(u.uView, false, view);
+      gl.uniform3f(u.uVignette, vig[0], vig[1], vig[2]);
+      for (const chk of list) gl.drawElements(gl.TRIANGLES, chk.count * 6, gl.UNSIGNED_INT, chk.first * 24);
+    };
+    // solid then cut-out nearest first (hidden pixels get skipped), see-through farthest first
     gl.disable(gl.BLEND); gl.depthMask(true);
-    gl.uniform1f(U("uCutout"), 0.5);
-    for (const [first, n] of runs) if (first < header.solidQuads) gl.drawElements(gl.TRIANGLES, n * 6, gl.UNSIGNED_INT, first * 24);
-    if (runs.some(([first]) => first >= header.solidQuads)) {
-      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
-      gl.uniform1f(U("uCutout"), 0.02);
-      for (const [first, n] of runs) if (first >= header.solidQuads) gl.drawElements(gl.TRIANGLES, n * 6, gl.UNSIGNED_INT, first * 24);
-    }
+    pass("SOLID", visible.SOLID.sort((x, y) => x.d - y.d));
+    pass("CUTOUT", visible.CUTOUT.sort((x, y) => x.d - y.d));
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+    pass("BLEND", visible.BLEND.sort((x, y) => y.d - x.d));
     canvas.classList.add("ready");
+    if (stats) {
+      const n = visible.SOLID.length + visible.CUTOUT.length + visible.BLEND.length;
+      stats.textContent = `${(1000 / avg).toFixed(0)} fps · ${Math.round(use * 100)}% res · ${n}/${chunks.length} chunks · ${(drawnQuads / 1000).toFixed(0)}k quads`;
+    }
   }
-  // if the graphics context is dropped (phones do this), the page just falls back to its
-  // plain background
+  // if the graphics context is dropped (phones do this), the page falls back to its plain background
   canvas.addEventListener("webglcontextlost", () => canvas.remove());
   requestAnimationFrame(frame);
   return canvas;
