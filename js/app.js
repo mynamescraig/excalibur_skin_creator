@@ -925,8 +925,8 @@ function gem(ref, name, activeRef, nameEl, onPick = pickPalette) {
     "aria-pressed": String(sameRef(ref, activeRef)),
     on: {
       click: () => onPick(ref),
-      pointerenter: () => { nameEl.textContent = name; nameEl.classList.add("previewing"); },
-      pointerleave: () => { nameEl.textContent = nameEl.dataset.current; nameEl.classList.remove("previewing"); },
+      pointerenter: () => { nameEl.textContent = name; nameEl.title = name; nameEl.classList.add("previewing"); },
+      pointerleave: () => { nameEl.textContent = nameEl.title = nameEl.dataset.current; nameEl.classList.remove("previewing"); },
     },
   });
   paletteColors(ref).then(async (colors) => {
@@ -1045,7 +1045,7 @@ function ownToneControl(cat, item, own, ownKey) {
 
   const activeL = item.palL === undefined ? item.pal : item.palL;
   const current = paletteLabel(activeL);
-  const nameEl = el("span", { class: "palette-name", "data-current": current }, current);
+  const nameEl = el("span", { class: "palette-name", "data-current": current, title: current }, current);
   const pickL = (ref) => { item.palL = ref; changed(); };
   wrap.append(el("div", { class: "palettes-head hetero-head" }, el("h3", {}, `Left ${word}`), nameEl));
   const row = el("div", { class: "gem-row" });
@@ -1141,7 +1141,7 @@ function partLayersControl(cat, item, own, ownKey) {
     wrap.append(sec);
     if (!layer.on) continue;
     const current = paletteLabel(layer.pal ?? item.pal);
-    const nameEl = el("span", { class: "palette-name", "data-current": current }, current);
+    const nameEl = el("span", { class: "palette-name", "data-current": current, title: current }, current);
     const onPick = (ref) => { layer.pal = ref; changed(); };
     sec.append(el("div", { class: "palettes-head hetero-head" }, el("h3", {}, `${cfg.label || pretty(name)} colour`), nameEl));
     const row = el("div", { class: "gem-row" });
@@ -1310,7 +1310,7 @@ function heteroControl(cat, item, own, ownKey) {
   wrap.append(el("label", { class: "hetero-label", for: "hetero-tick" }, box, el("span", {}, "Heterochromia")));
   if (item.hetero) {
     const current = paletteLabel(pal2Of(item));
-    const nameEl = el("span", { class: "palette-name", "data-current": current }, current);
+    const nameEl = el("span", { class: "palette-name", "data-current": current, title: current }, current);
     const pick2 = (ref) => { item.pal2 = ref; changed(); };
     wrap.append(el("div", { class: "palettes-head hetero-head" }, el("h3", {}, "Left eye"), nameEl));
     const row = el("div", { class: "gem-row" });
@@ -1350,7 +1350,7 @@ function scleraControl(cat, item, own, ownKey) {
   const split = perEye && state.split.sclera;
   const section = (title, activeRef, onPick, flagKey, toggle) => {
     const current = paletteLabel(activeRef);
-    const nameEl = el("span", { class: "palette-name", "data-current": current }, current);
+    const nameEl = el("span", { class: "palette-name", "data-current": current, title: current }, current);
     const h3 = el("h3", {}, title);
     if (toggle) h3.append(toggle);
     wrap.append(el("div", { class: "palettes-head hetero-head" }, h3, nameEl));
@@ -1549,7 +1549,7 @@ function renderPalettes() {
   }
 
   const current = paletteLabel(item.pal);
-  const nameEl = el("span", { class: "palette-name", "data-current": current }, current);
+  const nameEl = el("span", { class: "palette-name", "data-current": current, title: current }, current);
   const sideWord = { arms: "arm", legs: "leg" }[cat.limbSides];
   const heading = cat.heterochromia && item.hetero ? "Right eye"
     : cat.limbSides && item.ownTone && item.sideTones ? `Right ${sideWord}` : "Colour";
