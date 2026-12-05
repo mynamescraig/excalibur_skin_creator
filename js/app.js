@@ -381,15 +381,21 @@ async function composeSelection(sel) {
   const byCat = new Map();   // catKey -> layers drawn at that category's place
   const under = new Map();   // catKey -> shadow layers drawn just beneath that category
   const lifted = new Map();  // catKey -> layers moved up to just after that category
+  const aboveShadows = cats.find((c) => c.aboveShadows && selOf(c.key, sel).length) || null;
   for (const [cat, pixels, palette, shade, fixed, item] of await Promise.all(jobs)) {
     if (!pixels) continue;
     let main = pixels;
     // "shadowUnder": this part's shadower pixels go beneath another category (e.g.
     // eyebrow shadows under the eyes) while the rest stays at its own place.
-    if (cat.shadowUnder && shadowerSlots) {
+    // "aboveShadows" (markings): every part drawn after it has its shadower pixels moved
+    // to just below it instead, so a scar or tattoo shows over hair, eyebrow and other
+    // shadows (the parts themselves still cover it).
+    const order = cats.indexOf(cat);
+    const shadowTo = aboveShadows && order > cats.indexOf(aboveShadows) ? aboveShadows.key : cat.shadowUnder;
+    if (shadowTo && shadowerSlots) {
       const [shadow, rest] = C.splitByKey(pixels, shadowerSlots);
-      if (!under.has(cat.shadowUnder)) under.set(cat.shadowUnder, []);
-      under.get(cat.shadowUnder).push({ pixels: shadow, palette, shade, fixed, order: cats.indexOf(cat) });
+      if (!under.has(shadowTo)) under.set(shadowTo, []);
+      under.get(shadowTo).push({ pixels: shadow, palette, shade, fixed, order });
       main = rest;
     }
     if (!byCat.has(cat.key)) byCat.set(cat.key, []);
@@ -1810,6 +1816,7 @@ function buildCategories() {
       sclera: !!cfg.sclera,
       mirror: !!cfg.mirror,
       slide: !!cfg.slide,
+      aboveShadows: !!cfg.aboveShadows,
       layers: cfg.layers || null,
       onTopTick: !!cfg.onTopTick,
       overHair: cfg.overHairTick ? cfg.overHairTick.after || "body/hair" : null,
