@@ -11,8 +11,9 @@
 //    screen's full sharpness once the camera rests.
 // The camera can't go into blocks: if something is behind it, it slides in towards the
 // character (like a game camera), and goes back out when there's room.
-// Falling leaves and spores (js/particles.js) move every frame: the world is drawn into an
-// off-screen image only when it changes, and each frame copies that and adds the particles.
+// The sky, clouds and particles (js/particles.js) move all the time, the blocks don't: the
+// blocks are drawn into an off-screen image only when the camera or the light changes, and each
+// frame (about 30 a second) draws the sky, lays that image over it, then the clouds and particles.
 // Add ?scenestats to the address to see frame rate, resolution and what's drawn.
 
 import { decodePNG } from "./png.js";
@@ -338,8 +339,8 @@ export async function startScene(opts, viewer, stage) {
       particles = createParticles(gl, pdata, await decodePNG(await sheetRes.arrayBuffer()), blocked, opts.particleRate ?? 1);
     } catch (err) { console.warn("Particles unavailable", err); }
   }
-  // the off-screen world (colour + depth, the depth for hiding particles behind blocks)
-  const target = particles ? { fb: gl.createFramebuffer(), colour: gl.createTexture(), depth: gl.createTexture(), w: 0, h: 0 } : null;
+  // the off-screen blocks (colour with see-through alpha + depth, to hide clouds/particles behind them)
+  const target = { fb: gl.createFramebuffer(), colour: gl.createTexture(), depth: gl.createTexture(), w: 0, h: 0 };
   function sizeTarget(w, h) {
     if (target.w === w && target.h === h) return;
     target.w = w; target.h = h;
@@ -357,7 +358,7 @@ export async function startScene(opts, viewer, stage) {
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, target.depth, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
-  let lastTick = 0, lastFrame = null;   // what the particles need from the last world drawing
+  let lastTick = 0, lastFrame = null;   // what each frame needs from the last drawing of the blocks
   const drawShadow = opts.shadow ? await createShadow(gl, new URL(opts.shadow, location.href), [sx, sy, sz], blocked).catch((err) => {
     console.warn("Shadow unavailable", err); return null;
   }) : null;
@@ -421,11 +422,11 @@ export async function startScene(opts, viewer, stage) {
     // still: one sharp redraw once the camera has rested a moment
     const settle = !moved && drawnScale < 1 && now - lastChange > 200;
     const redraw = moved || changed || settle || !lastFrame;
-    // particles: about 30 times a second
-    const particleDue = particles && now - lastTick > 30;
-    if (!redraw && !particleDue) return;
+    // sky, clouds, particles: about 30 times a second (and with every redraw of the blocks)
+    const due = (sky || drawClouds || particles) && now - lastTick > 30;
+    if (!redraw && !due) return;
     if (redraw) drawWorld(now, cam, W, H, r, hNow, moved, worldKey);
-    if (particles) drawParticles(now);
+    compose(now);
   }
 
   function drawWorld(now, cam, W, H, r, hNow, moved, worldKey) {
@@ -457,8 +458,10 @@ export async function startScene(opts, viewer, stage) {
     const view = new Float32Array(cam.matrixWorldInverse.elements);
     const mvp = mul(proj, mul(view, model));
 
-    if (target) { sizeTarget(cw, ch); gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb); }
+    sizeTarget(cw, ch);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
     gl.viewport(0, 0, cw, ch);
+    gl.clearColor(0, 0, 0, 0);   // nothing drawn = see-through: the sky shows there
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const col = { ...skyColours(hNow, skyBase), time: hNow };
     const dim = opts.dim ?? 1;
@@ -469,7 +472,6 @@ export async function startScene(opts, viewer, stage) {
       const wx = e[col3], wy = e[col3 + 4], wz = e[col3 + 8];   // eye axis col3 in world
       toWorld.push(c * wx - s * wz, wy, s * wx + c * wz);
     }
-    if (sky) sky.draw(new Float32Array(toWorld), new Float32Array([proj[0], proj[5], ox, oy]), col);
     const px = cam.position.x, py = cam.position.y, pz = cam.position.z;
     const visible = { SOLID: [], CUTOUT: [], BLEND: [] };
     let drawnQuads = 0;
@@ -496,28 +498,25 @@ export async function startScene(opts, viewer, stage) {
     gl.disable(gl.BLEND); gl.depthMask(true);
     pass("SOLID", visible.SOLID.sort((x, y) => x.d - y.d));
     pass("CUTOUT", visible.CUTOUT.sort((x, y) => x.d - y.d));
-    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+    // see-through things keep their coverage in the image's alpha, so they show over the sky later
+    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
     // the character's round shadow on the ground, as dark as the light there allows
     if (drawShadow) drawShadow(mvp, 0.25 + 0.75 * Math.max(Math.max(...col.tint), lanternOn * 0.8));
     pass("BLEND", visible.BLEND.sort((x, y) => y.d - x.d));
-    if (drawClouds) {
-      // camera position in build px (inverse of the model matrix)
-      const dx = cam.position.x - model[12], dz = cam.position.z - model[14];
-      const camBuild = [c * dx - s * dz, 0, s * dx + c * dz];
-      drawClouds({ proj, view, model, camBuild, heightPx: cloudHeight, col, drift: (Date.now() / 1000) * 0.6 });   // blocks, as fast as Minecraft's clouds
-    }
-    gl.disable(gl.BLEND);
-    lastFrame = { cw, ch, vig, mvp, mv: mul(view, model), light: sky ? col.tint.map((v) => v * dim) : [dim, dim, dim],
-      fog: sky ? col.horizon : fog };
-    if (target) gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    else drawVignette(vig, vignetteColour);
-    canvas.classList.add("ready");
+    gl.disable(gl.BLEND); gl.depthMask(true);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    // camera position in build px (inverse of the model matrix), for the clouds
+    const dx = cam.position.x - model[12], dz = cam.position.z - model[14];
+    lastFrame = { cw, ch, vig, mvp, mv: mul(view, model), proj: new Float32Array(proj), view,
+      toWorld: new Float32Array(toWorld), lens: new Float32Array([proj[0], proj[5], ox, oy]),
+      camBuild: [c * dx - s * dz, 0, s * dx + c * dz],
+      light: sky ? col.tint.map((v) => v * dim) : [dim, dim, dim], fog: sky ? col.horizon : fog };
     if (stats) {
       const n = visible.SOLID.length + visible.CUTOUT.length + visible.BLEND.length;
       stats.textContent = `${(1000 / avg).toFixed(0)} fps · ${Math.round(use * 100)}% res · ${n}/${chunks.length} chunks · ${(drawnQuads / 1000).toFixed(0)}k quads`;
     }
   }
-  // the world as last drawn, the particles on it, then the vignette over both
+  // A frame: the sky (for this moment), the blocks as last drawn, the clouds, particles, vignette
   const fogDensity = 1 / ((opts.fogDistance || 90) * 16);
   // the off-screen world onto the screen, pixel for pixel
   let copyProg = null;
@@ -529,28 +528,53 @@ void main() { vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.
       gl.attachShader(copyProg, compile(gl, gl.FRAGMENT_SHADER, `#version 300 es
 precision mediump float;
 uniform sampler2D uWorld;
+uniform highp sampler2D uDepth;
 out vec4 outColor;
-void main() { outColor = vec4(texelFetch(uWorld, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }`));
+// colour is premultiplied by its coverage (see-through blocks over nothing); depth goes along,
+// so the clouds and particles drawn after are hidden behind blocks
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  outColor = texelFetch(uWorld, p, 0);
+  gl_FragDepth = texelFetch(uDepth, p, 0).r;
+}`));
       gl.linkProgram(copyProg);
     }
     gl.useProgram(copyProg);
     gl.bindVertexArray(null);
-    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.ALWAYS); gl.depthMask(true);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, target.depth);
+    gl.uniform1i(gl.getUniformLocation(copyProg, "uDepth"), 1);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, target.colour);
     gl.uniform1i(gl.getUniformLocation(copyProg, "uWorld"), 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LESS); gl.disable(gl.BLEND);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0);
   }
-  function drawParticles(now) {
-    particles.update(lastTick ? (now - lastTick) / 1000 : 0);
+  function compose(now) {
+    const dt = lastTick ? (now - lastTick) / 1000 : 0;
     lastTick = now;
     const f = lastFrame;
     if (!f || target.w !== f.cw || target.h !== f.ch) return;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, f.cw, f.ch);
+    gl.clearColor(f.fog[0], f.fog[1], f.fog[2], 1);
+    gl.depthMask(true);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const hNow = nowHours();
+    const col = { ...skyColours(hNow, skyBase), time: hNow };
+    if (sky) sky.draw(f.toWorld, f.lens, col);
     copyWorld();
-    particles.draw({ mvp: f.mvp, mv: f.mv, depth: target.depth, light: f.light.map((v) => Math.max(v, 0.06)), fog: f.fog, fogDensity });
+    if (drawClouds) {
+      drawClouds({ proj: f.proj, view: f.view, model, camBuild: f.camBuild, heightPx: cloudHeight, col,
+        drift: (Date.now() / 1000) * 0.6 });   // blocks, as fast as Minecraft's clouds
+    }
+    if (particles) {
+      particles.update(dt);
+      particles.draw({ mvp: f.mvp, mv: f.mv, depth: target.depth, light: f.light.map((v) => Math.max(v, 0.06)), fog: f.fog, fogDensity });
+    }
     drawVignette(f.vig, vignetteColour);
+    canvas.classList.add("ready");
   }
 
   // if the graphics context is dropped (phones do this), the page falls back to its plain background

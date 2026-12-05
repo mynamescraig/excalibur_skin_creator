@@ -118,7 +118,8 @@ function compile(gl, vsrc, fsrc) {
   return { prog, u: (n) => (n in cache ? cache[n] : (cache[n] = gl.getUniformLocation(prog, n))) };
 }
 
-async function loadTexture(gl, url, { smooth = true, repeat = false } = {}) {
+// Minecraft draws the sky textures pixel-sharp (no smoothing), as it does all textures
+async function loadTexture(gl, url, { smooth = false, repeat = false } = {}) {
   const res = await fetch(url);
   if (!res.ok) return null;
   const bmp = await createImageBitmap(await res.blob(), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
