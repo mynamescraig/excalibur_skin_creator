@@ -98,9 +98,11 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
 .topbar-actions { display: flex; gap: 6px; }
 /* Every action sits in one menu behind the settings cog */
 .btn-menu {
-  display: inline-grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0;
-  background: none; border: 1px solid transparent; color: var(--gilt); cursor: pointer;
+  display: inline-flex; align-items: center; gap: 8px; flex: none; height: 44px; padding: 0 10px 0 6px;
+  background: none; border: 1px solid transparent; color: var(--ash); cursor: pointer;
+  font-family: var(--display); font-size: 18px;
 }
+.btn-menu:hover, .btn-menu[aria-expanded="true"] { color: var(--bone); }
 .btn-menu img { width: 32px; height: 32px; image-rendering: pixelated; }
 .btn-menu:hover { border-color: var(--gilt-faint); }
 .btn-menu[aria-expanded="true"] { border-color: var(--gilt-faint); }
@@ -419,7 +421,7 @@ button:focus-visible { outline: 2px solid var(--gilt-bright); outline-offset: 2p
   /* Title and a settings button; every action is in one menu behind it. */
   html, body { overflow-x: hidden; }
   .topbar { order: 1; height: auto; padding: 10px 12px 6px; gap: 8px; z-index: 6; }
-  .topbar h1 { font-size: 21px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .topbar h1 { flex: 1 1 0; font-size: 21px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .topbar { flex-wrap: wrap; }
   .topbar-menu { top: 100%; right: 10px; }
   .music-credit { position: static; order: 3; flex-basis: 100%; max-width: none; text-align: left; }
