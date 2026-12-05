@@ -367,6 +367,7 @@ async function composeSelection(sel) {
   }
   const byCat = new Map();   // catKey -> layers drawn at that category's place
   const under = new Map();   // catKey -> shadow layers drawn just beneath that category
+  const lifted = new Map();  // catKey -> layers moved up to just after that category
   for (const [cat, pixels, palette, shade, fixed, item] of await Promise.all(jobs)) {
     if (!pixels) continue;
     let main = pixels;
@@ -379,6 +380,15 @@ async function composeSelection(sel) {
       main = rest;
     }
     if (!byCat.has(cat.key)) byCat.set(cat.key, []);
+    // "Show over hair" (ears): drawn right after the named category (hair) instead of at
+    // its own place, and clearing the outer-layer pixels above it like onTop does.
+    const raised = !!(cat.overHair && item.overHair);
+    if (raised) {
+      if (!lifted.has(cat.overHair)) lifted.set(cat.overHair, []);
+      lifted.get(cat.overHair).push({ pixels: main, palette, shade, fixed, onTop: true,
+        regions: regions && followsSkin(cat, item) ? regions : null });
+      continue;
+    }
     byCat.get(cat.key).push({ pixels: main, palette, shade, fixed, onTop: !!(cat.onTopTick && item.onTop),
       regions: regions && followsSkin(cat, item) ? regions : null });
   }
@@ -399,7 +409,7 @@ async function composeSelection(sel) {
     // Shadows tucked under the same category stack with the earliest category on top,
     // so finer detail wins over broad shade: eyebrow shadows sit above hair shadows.
     const shadows = (under.get(cat.key) || []).sort((a, b) => b.order - a.order);
-    layers.push(...shadows, ...(byCat.get(cat.key) || []));
+    layers.push(...shadows, ...(byCat.get(cat.key) || []), ...(lifted.get(cat.key) || []));
   }
   // Shadower pixels in any part become the character's current skin tone, slot for slot.
   const key = shadowerSlots
@@ -629,6 +639,7 @@ function restore() {
         scleraOn: !!(cat.sclera && i.scleraOn),
         mirrored: !!(cat.mirror && i.mirrored),
         onTop: !!(cat.onTopTick && i.onTop),
+        overHair: !!(cat.overHair && i.overHair),
         limbMode: cat.limbSides0 && ["swap", "copy"].includes(i.limbMode) ? i.limbMode : undefined,
         limbOffset: cat.limbPosition && Number.isInteger(i.limbOffset) ? Math.max(-11, Math.min(11, i.limbOffset)) : 0,
         limbOffset2: cat.limbPosition && Number.isInteger(i.limbOffset2) ? Math.max(-11, Math.min(11, i.limbOffset2)) : undefined,
@@ -1043,6 +1054,17 @@ function limbPositionControl(cat, item) {
   return wrap;
 }
 
+// "Show over hair" (ears): ears poke out through hair and facial hair instead of
+// being hidden under them. Hats still cover them.
+function overHairControl(item) {
+  const box = el("input", {
+    type: "checkbox", id: "over-hair-tick", checked: !!item.overHair,
+    on: { change: () => { item.overHair = box.checked; changed(); } },
+  });
+  return el("div", { class: "hetero" },
+    el("label", { class: "hetero-label", for: "over-hair-tick" }, box, el("span", {}, "Show over hair")));
+}
+
 // "Show on top": this accessory renders above everything, including outer-layer parts
 // like beards that would otherwise cover it. Off by default (a necklace sits under a beard).
 function onTopControl(item) {
@@ -1334,6 +1356,7 @@ function renderPalettes() {
   if (cat.sidePart) box.append(sidePartControl(cat, item));
   if (cat.mirror) box.append(mirrorControl(item));
   if (cat.onTopTick) box.append(onTopControl(item));
+  if (cat.overHair) box.append(overHairControl(item));
   if (cat.limbSides0) box.append(limbSideControl(cat, item));
   if (cat.limbPosition) box.append(limbPositionControl(cat, item));
   if (cat.heterochromia) box.append(heteroControl(cat, item, own, ownKey));
@@ -1583,6 +1606,7 @@ function buildCategories() {
       sclera: !!cfg.sclera,
       mirror: !!cfg.mirror,
       onTopTick: !!cfg.onTopTick,
+      overHair: cfg.overHairTick ? cfg.overHairTick.after || "body/hair" : null,
       limbSides0: !!cfg.limbOptions,
       limbPosition: !!cfg.limbOptions,
       sideSplit: !!cfg.sideSplit,
