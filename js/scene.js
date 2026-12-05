@@ -13,8 +13,8 @@
 // character (like a game camera), and goes back out when there's room.
 // Add ?scenestats to the address to see frame rate, resolution and what's drawn.
 
-import { decodePNG } from "./png.js?v=--help";
-import { createSky, createClouds, createVignette, skyColours } from "./sky.js?v=--help";
+import { decodePNG } from "./png.js";
+import { createSky, createClouds, createVignette, skyColours } from "./sky.js";
 
 const VERT = `#version 300 es
 layout(location = 0) in vec3 aPos;
