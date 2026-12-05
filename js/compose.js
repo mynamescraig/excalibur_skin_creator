@@ -85,23 +85,27 @@ export function splitByKey(src, slots) {
 }
 
 // shift moves every grey up (+, lighter) or down (-, darker) that many palette slots.
-export function recolor(src, palette, lut, fixed = null, shift = 0, key = null) {
+// regions (optional): { map, palettes } swaps in a different palette per body area, so
+// something following the skin tone takes the tone of the part it sits on (see
+// skinRegionMap). key.regions does the same for shadower colours.
+export function recolor(src, palette, lut, fixed = null, shift = 0, key = null, regions = null) {
   const out = new Uint8ClampedArray(src.length);
-  const last = palette.length - 1;
   for (let o = 0; o < src.length; o += 4) {
     const r = src[o], g = src[o + 1], b = src[o + 2], a = src[o + 3];
     if (a === 0) continue;
     const packed = (r << 16) | (g << 8) | b;
     const mapped = fixed && fixed.get(packed);
-    const keySlot = key && key.colors.length ? key.slots.get(packed) : undefined;
+    const keyColors = key && (key.regions?.palettes[key.regions.map[o >> 2]] ?? key.colors);
+    const keySlot = keyColors && keyColors.length ? key.slots.get(packed) : undefined;
     if (mapped) {
       out[o] = mapped[0]; out[o + 1] = mapped[1]; out[o + 2] = mapped[2];
     } else if (keySlot !== undefined) {
-      const c = key.colors[Math.min(keySlot, key.colors.length - 1)];
+      const c = keyColors[Math.min(keySlot, keyColors.length - 1)];
       out[o] = c[0]; out[o + 1] = c[1]; out[o + 2] = c[2];
-    } else if (last >= 0 && isGrey(r, g, b)) {
+    } else if (isGrey(r, g, b) && (regions?.palettes[regions.map[o >> 2]] ?? palette).length) {
+      const pal = regions?.palettes[regions.map[o >> 2]] ?? palette;
       const slot = lut[Math.round((r + g + b) / 3)] + shift;
-      const c = palette[Math.max(0, Math.min(slot, last))];
+      const c = pal[Math.max(0, Math.min(slot, pal.length - 1))];
       out[o] = c[0]; out[o + 1] = c[1]; out[o + 2] = c[2];
     } else {
       out[o] = r; out[o + 1] = g; out[o + 2] = b;
@@ -308,6 +312,21 @@ export function shiftLimbs(src, dy, slim = false) {
   return out;
 }
 
+// Which body area each texture pixel belongs to (base and outer layer alike):
+// 0 none, 1 head, 2 torso, 3 right arm, 4 left arm, 5 right leg, 6 left leg.
+export const SKIN_REGIONS = ["", "head", "torso", "rightArm", "leftArm", "rightLeg", "leftLeg"];
+export const skinRegionMap = (() => {
+  const map = new Uint8Array(SKIN_W * SKIN_H);
+  const mark = (id, rects) => {
+    for (const [rx, ry, rw, rh] of rects) for (let y = ry; y < ry + rh; y++) for (let x = rx; x < rx + rw; x++) map[y * SKIN_W + x] = id;
+  };
+  mark(1, [[0, 0, 32, 16], [32, 0, 32, 16]]);
+  mark(2, [[16, 16, 24, 16], [16, 32, 24, 16]]);
+  mark(3, LIMB_RECTS.arms.right); mark(4, LIMB_RECTS.arms.left);
+  mark(5, LIMB_RECTS.legs.right); mark(6, LIMB_RECTS.legs.left);
+  return map;
+})();
+
 // Split a part into [right limb + everything else, left limb] for "arms" or "legs".
 export function splitLimbs(src, kind) {
   const first = new Uint8ClampedArray(src);
@@ -347,7 +366,7 @@ export function compositeOver(dst, src) {
 export function composeSkin(layers, lut, fixed = null, key = null) {
   const out = new Uint8ClampedArray(SKIN_W * SKIN_H * 4);
   for (const layer of layers) {
-    const px = recolor(layer.pixels, layer.palette, lut, layer.fixed || fixed, layer.shade || 0, key);
+    const px = recolor(layer.pixels, layer.palette, lut, layer.fixed || fixed, layer.shade || 0, key, layer.regions);
     if (layer.onTop) clearOverlayAbove(out, px);
     compositeOver(out, px);
   }
