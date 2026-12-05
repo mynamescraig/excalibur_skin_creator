@@ -291,6 +291,7 @@ async function composeSelection(sel) {
       const slim = state.model === "slim";
       const prep = (p) => partPixels(p).then((px) => {
         if (px && cat.mirror && item.mirrored) px = C.mirrorSkin(px, slim);
+        if (px && cat.limbPosition && item.limbOffset) px = C.shiftLimbs(px, item.limbOffset, slim);
         if (px && cat.limbSides0 && item.limbMode) px = C.moveLimbSide(px, item.limbMode, slim);
         return px;
       });
@@ -574,6 +575,7 @@ function restore() {
         mirrored: !!(cat.mirror && i.mirrored),
         onTop: !!(cat.onTopTick && i.onTop),
         limbMode: cat.limbSides0 && ["swap", "copy"].includes(i.limbMode) ? i.limbMode : undefined,
+        limbOffset: cat.limbPosition && Number.isInteger(i.limbOffset) ? Math.max(-11, Math.min(11, i.limbOffset)) : 0,
         sideSplit: !!(cat.sideSplit && i.sideSplit),
         part2: cat.sidePart && i.part2 && findPart(cat, i.part2) ? i.part2 : undefined,
         ownTone: !!(isLinked(key) && i.ownTone),
@@ -952,6 +954,27 @@ function limbSideControl(cat, item) {
   return wrap;
 }
 
+// Position slider for arm/leg accessories (bangles, anklets): slides the piece anywhere
+// up or down the limb. The range comes from the art, so a band drawn at the wrist can
+// travel up to the shoulder. Only shown for parts with something on an arm or leg.
+function limbPositionControl(cat, item) {
+  const wrap = el("div", { class: "limb-position" });
+  const part = findPart(cat, item.part);
+  if (!part) return wrap;
+  partPixels(part).then((px) => {
+    if (!px || !wrap.isConnected) return;
+    const range = C.limbShiftRange(px);
+    if (!range || range.min === range.max) return;
+    item.limbOffset = Math.max(range.min, Math.min(range.max, item.limbOffset || 0));
+    wrap.append(adjustControl({
+      title: "Position", ends: ["Up", "Down"], text: positionText,
+      keys: ["limbOffset", "limbOffset"], cat, item, min: range.min, max: range.max,
+      splitKey: "limbPosition", forceSplit: false,
+    }));
+  });
+  return wrap;
+}
+
 // "Show on top": this accessory renders above everything, including outer-layer parts
 // like beards that would otherwise cover it. Off by default (a necklace sits under a beard).
 function onTopControl(item) {
@@ -1244,6 +1267,7 @@ function renderPalettes() {
   if (cat.mirror) box.append(mirrorControl(item));
   if (cat.onTopTick) box.append(onTopControl(item));
   if (cat.limbSides0) box.append(limbSideControl(cat, item));
+  if (cat.limbPosition) box.append(limbPositionControl(cat, item));
   if (cat.heterochromia) box.append(heteroControl(cat, item, own, ownKey));
   if (cat.sclera) box.append(scleraControl(cat, item, own, ownKey));
   if (cat.shade) box.append(shadeControl(cat, item));
@@ -1492,6 +1516,7 @@ function buildCategories() {
       mirror: !!cfg.mirror,
       onTopTick: !!cfg.onTopTick,
       limbSides0: !!cfg.limbOptions,
+      limbPosition: !!cfg.limbOptions,
       sideSplit: !!cfg.sideSplit,
       sidePart: !!cfg.sidePart,
       limbSides: cfg.limbSides,
