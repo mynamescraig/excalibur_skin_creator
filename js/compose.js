@@ -327,6 +327,70 @@ export const skinRegionMap = (() => {
   return map;
 })();
 
+// ---------- sliding a part up/down its body part (markings) ----------
+// Each body part's four side faces form one horizontal band; its top and bottom faces are
+// "caps". A part slides along the bands (same dy everywhere, kept inside every band it
+// touches) and its cap pixels drop away once it no longer touches that end.
+function bodyBands(slim) {
+  const aw = slim ? 3 : 4;
+  const limb = (ox, oy, w) => ({ band: [ox, oy + 4, 16, 12], top: [ox + 4, oy, w, 4], bottom: [ox + 4 + w, oy, w, 4] });
+  return [
+    { band: [0, 8, 32, 8], top: [8, 0, 8, 8], bottom: [16, 0, 8, 8] },          // head
+    { band: [32, 8, 32, 8], top: [40, 0, 8, 8], bottom: [48, 0, 8, 8] },        // hat layer
+    { band: [16, 20, 24, 12], top: [20, 16, 8, 4], bottom: [28, 16, 8, 4] },    // torso
+    { band: [16, 36, 24, 12], top: [20, 32, 8, 4], bottom: [28, 32, 8, 4] },    // jacket layer
+    limb(40, 16, aw), limb(40, 32, aw), limb(32, 48, aw), limb(48, 48, aw),     // arms, sleeves
+    limb(0, 16, 4), limb(0, 32, 4), limb(16, 48, 4), limb(0, 48, 4),            // legs, trousers
+  ];
+}
+const anyIn = (src, [x0, y0, w, h]) => {
+  for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) if (src[(y * SKIN_W + x) * 4 + 3]) return true;
+  return false;
+};
+function bandRows(src, [x0, y0, w, h]) {
+  let lo = 99, hi = -1;
+  for (let r = 0; r < h; r++) for (let x = x0; x < x0 + w; x++) {
+    if (src[((y0 + r) * SKIN_W + x) * 4 + 3]) { lo = Math.min(lo, r); hi = Math.max(hi, r); }
+  }
+  return hi < 0 ? null : { lo, hi };
+}
+// { min, max } rows the part can move (negative = up), or null if it can't move at all.
+export function bandShiftRange(src, slim = false) {
+  let min = -99, max = 99, any = false;
+  for (const b of bodyBands(slim)) {
+    const rows = bandRows(src, b.band);
+    if (!rows) continue;
+    any = true;
+    min = Math.max(min, -rows.lo); max = Math.min(max, b.band[3] - 1 - rows.hi);
+  }
+  return any && min < max ? { min, max } : null;
+}
+export function shiftAlongBands(src, dy, slim = false) {
+  if (!dy) return src;
+  const range = bandShiftRange(src, slim);
+  if (!range) return src;
+  dy = Math.max(range.min, Math.min(range.max, dy));
+  if (!dy) return src;
+  const out = new Uint8ClampedArray(src);
+  const at = (x, y) => (y * SKIN_W + x) * 4;
+  const clear = ([x0, y0, w, h]) => { for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) out.fill(0, at(x, y), at(x, y) + 4); };
+  for (const b of bodyBands(slim)) {
+    const rows = bandRows(src, b.band);
+    if (!rows) continue;
+    const [x0, y0, w, h] = b.band;
+    clear(b.band);
+    for (let r = 0; r < h; r++) for (let x = x0; x < x0 + w; x++) {
+      const t = r + dy;
+      if (t < 0 || t >= h) continue;
+      const s = at(x, y0 + r), d = at(x, y0 + t);
+      for (let c = 0; c < 4; c++) out[d + c] = src[s + c];
+    }
+    if (rows.lo + dy > 0 && anyIn(src, b.top)) clear(b.top);              // left the top edge
+    if (rows.hi + dy < h - 1 && anyIn(src, b.bottom)) clear(b.bottom);     // left the bottom edge
+  }
+  return out;
+}
+
 // Split a part into [right limb + everything else, left limb] for "arms" or "legs".
 export function splitLimbs(src, kind) {
   const first = new Uint8ClampedArray(src);

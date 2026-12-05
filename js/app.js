@@ -317,6 +317,7 @@ async function composeSelection(sel) {
       const slim = state.model === "slim";
       const prep = (p) => partPixels(p).then((px) => {
         if (px && cat.mirror && item.mirrored) px = C.mirrorSkin(px, slim);
+        if (px && cat.slide && item.slide) px = C.shiftAlongBands(px, item.slide, slim);
         if (px && (cat.limbPosition || cat.limbSides0)) {
           // Bangles/anklets: slide along the limb, then wear on the other side or both.
           // With "both", each side has its own height (limbOffset / limbOffset2).
@@ -685,6 +686,7 @@ function restore() {
         pal2: i.pal2 === null ? null : i.pal2 && findPalette(i.pal2) ? i.pal2 : undefined,
         scleraOn: !!(cat.sclera && i.scleraOn),
         mirrored: !!(cat.mirror && i.mirrored),
+        slide: cat.slide && Number.isInteger(i.slide) ? Math.max(-15, Math.min(15, i.slide)) : 0,
         layers: cat.layers && i.layers ? Object.fromEntries(Object.keys(cat.layers).filter((k) => i.layers[k]).map((k) => {
           const l = i.layers[k];
           return [k, { on: !!l.on, pal: l.pal && findPalette(l.pal) ? l.pal : undefined,
@@ -1164,6 +1166,26 @@ async function startingLayerPalette(rule, own, ownKey, fallback) {
   return { cat: pick.p.cat ?? ownKey, id: pick.p.id };
 }
 
+// Position slider for markings: slides the part up or down the body part it's drawn on
+// (head, torso, arms, legs). The range comes from the art, so it never leaves that part.
+function slideControl(cat, item) {
+  const wrap = el("div", { class: "slide-position" });
+  const part = findPart(cat, item.part);
+  if (!part) return wrap;
+  partPixels(part).then((px) => {
+    if (!px || !wrap.isConnected) return;
+    const range = C.bandShiftRange(px, state.model === "slim");
+    if (!range) return;
+    item.slide = Math.max(range.min, Math.min(range.max, item.slide || 0));
+    wrap.append(adjustControl({
+      title: "Position", ends: ["Up", "Down"], text: positionText,
+      keys: ["slide", "slide"], cat: {}, item, min: range.min, max: range.max,
+      splitKey: "slide", forceSplit: false,
+    }));
+  });
+  return wrap;
+}
+
 // Mirror: flips the part left <-> right around the character.
 function mirrorControl(item) {
   const box = el("input", {
@@ -1535,6 +1557,7 @@ function renderPalettes() {
   if (isLinked(cat.key)) box.append(ownToneControl(cat, item, own, ownKey));
   if (cat.sidePart) box.append(sidePartControl(cat, item));
   if (cat.mirror) box.append(mirrorControl(item));
+  if (cat.slide) box.append(slideControl(cat, item));
   if (cat.layers) box.append(partLayersControl(cat, item, own, ownKey));
   if (cat.onTopTick) box.append(onTopControl(item));
   if (cat.overHair) box.append(overHairControl(item));
@@ -1786,6 +1809,7 @@ function buildCategories() {
       heterochromia: !!cfg.heterochromia,
       sclera: !!cfg.sclera,
       mirror: !!cfg.mirror,
+      slide: !!cfg.slide,
       layers: cfg.layers || null,
       onTopTick: !!cfg.onTopTick,
       overHair: cfg.overHairTick ? cfg.overHairTick.after || "body/hair" : null,
