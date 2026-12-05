@@ -21,13 +21,19 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aUv;
 layout(location = 2) in float aTile;
 layout(location = 3) in float aShade;
+layout(location = 4) in float aLight;   // sky light * 16 + block light (Minecraft levels 0..15)
 uniform mat4 uProj, uView, uModel;
 uniform float uPosScale, uPosOffset, uUvScale;
 out vec2 vUv;
 flat out float vTile;
-out float vShade, vDist;
+out float vShade, vDist, vSky, vBlock;
+out vec3 vWorld;
 void main() {
-  vec4 eye = uView * (uModel * vec4(aPos * uPosScale + uPosOffset, 1.0));
+  vec4 world = uModel * vec4(aPos * uPosScale + uPosOffset, 1.0);
+  vWorld = world.xyz;
+  vSky = floor(aLight / 16.0);
+  vBlock = aLight - vSky * 16.0;
+  vec4 eye = uView * world;
   vDist = length(eye.xyz);
   vUv = aUv * uUvScale;
   vTile = aTile;
@@ -42,9 +48,14 @@ precision mediump sampler2DArray;
 uniform sampler2DArray uTex;
 uniform vec3 uFog, uTint;   // fog = the sky's horizon colour; tint = daylight
 uniform float uFogDensity;
+uniform vec4 uLantern;      // held lantern: position (viewer units), strength 0..1
+const vec3 WARM = vec3(1.0, 0.84, 0.62);   // block light (lanterns, torches, glowstone)
+// Minecraft's brightness for a light level
+float curve(float l) { float x = clamp(l / 15.0, 0.0, 1.0); return x / (4.0 - 3.0 * x); }
 in vec2 vUv;
 flat in float vTile;
-in float vShade, vDist;
+in float vShade, vDist, vSky, vBlock;
+in vec3 vWorld;
 out vec4 outColor;
 void main() {
   vec4 c = texture(uTex, vec3(vUv, vTile));
@@ -54,7 +65,11 @@ void main() {
 #ifdef BLEND
   if (c.a < 0.02) discard;
 #endif
-  vec3 rgb = c.rgb * vShade * uTint;
+  // light: daylight where the sky reaches, warm light near lanterns, torches... and the
+  // character's own lantern at night (losing 1 level per block, as in Minecraft)
+  float held = max(0.0, 15.0 - length(vWorld - uLantern.xyz) / 16.0) * uLantern.w;
+  vec3 light = max(uTint * curve(vSky), WARM * curve(max(vBlock, held)));
+  vec3 rgb = c.rgb * vShade * max(light, vec3(0.035));
   float fog = 1.0 - exp(-pow(vDist * uFogDensity, 2.0));
   rgb = mix(rgb, uFog, clamp(fog, 0.0, 1.0));
 #ifdef BLEND
@@ -148,7 +163,7 @@ export async function startScene(opts, viewer, stage) {
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
     const u = {};
-    for (const n of ["uProj", "uView", "uModel", "uPosScale", "uPosOffset", "uUvScale", "uTex", "uFog", "uFogDensity", "uTint"]) {
+    for (const n of ["uProj", "uView", "uModel", "uPosScale", "uPosOffset", "uUvScale", "uTex", "uFog", "uFogDensity", "uTint", "uLantern"]) {
       u[n] = gl.getUniformLocation(prog, n);
     }
     programs[kind] = { prog, u };
@@ -163,6 +178,9 @@ export async function startScene(opts, viewer, stage) {
   gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.UNSIGNED_SHORT, false, 16, 6);
   gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.UNSIGNED_SHORT, false, 16, 10);
   gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.UNSIGNED_BYTE, false, 16, 12);
+  // light byte (files from before light was added: full daylight, no block light)
+  if ((header.version || 1) >= 3) { gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 1, gl.UNSIGNED_BYTE, false, 16, 13); }
+  else { gl.disableVertexAttribArray(4); gl.vertexAttrib1f(4, 240); }
   const idx = new Uint32Array(header.quads * 6);
   for (let q = 0, v = 0, i = 0; q < header.quads; q++, v += 4) {
     idx[i++] = v; idx[i++] = v + 1; idx[i++] = v + 2;
@@ -233,9 +251,39 @@ export async function startScene(opts, viewer, stage) {
     }
     placed = want;
   }
-  if (collision && typeof viewer.render === "function") {
+  // ---- the character in the world's light, with a lantern at night
+  const lights = { ambient: viewer.globalLight.intensity, camera: viewer.cameraLight.intensity,
+    ambientColour: viewer.globalLight.color.getHex(), cameraColour: viewer.cameraLight.color.getHex() };
+  const lantern = opts.lantern ? await makeLantern(viewer, new URL(opts.lantern, location.href)).catch((err) => {
+    console.warn("Lantern unavailable", err); return null;
+  }) : null;
+  let enabled = true, ready = false, lanternOn = 0, lanternPos = [0, 0, 0];
+  function lightCharacter() {
+    const col = skyColours(nowHours(), skyBase);
+    const day = Math.max(...col.tint);
+    // ambient and camera light follow the daylight (and its colour)
+    viewer.globalLight.intensity = lights.ambient * (0.25 + 0.75 * day);
+    viewer.globalLight.color.setRGB(...col.tint.map((v) => v / day));
+    viewer.cameraLight.intensity = lights.camera * (0.3 + 0.7 * day);
+    // lantern: raised when it gets dark, lowered at daybreak
+    const want = col.b < 0.45 ? 1 : 0;
+    lanternOn += (want - lanternOn) * 0.06;
+    if (Math.abs(want - lanternOn) < 0.002) lanternOn = want;
+    if (lantern) lanternPos = lantern.update(lanternOn);
+  }
+  function restoreCharacter() {
+    viewer.globalLight.intensity = lights.ambient; viewer.globalLight.color.setHex(lights.ambientColour);
+    viewer.cameraLight.intensity = lights.camera; viewer.cameraLight.color.setHex(lights.cameraColour);
+    lanternOn = 0;
+    if (lantern) lantern.update(0);
+  }
+  if (typeof viewer.render === "function") {
     const render = viewer.render.bind(viewer);
-    viewer.render = () => { collide(); render(); };   // after the controls move it, before drawing
+    // after the animation and controls move things, before drawing
+    viewer.render = () => {
+      if (enabled && ready) { if (collision) collide(); lightCharacter(); }
+      render();
+    };
   }
 
   // chunks: [first quad, quads, box (px)] plus kind and world-space centre for sorting
@@ -270,10 +318,12 @@ export async function startScene(opts, viewer, stage) {
   }) : null;
   const drawClouds = sky && opts.clouds !== false ? createClouds(gl, sky.clouds) : null;
   const drawVignette = createVignette(gl);
-  // Time of day: the visitor's own clock ("local"), or a fixed "hh:mm". ?time=hh:mm previews.
+  // Time of day (hours): from the app's environment settings, else the config: the visitor's
+  // own clock ("local") or a fixed "hh:mm". ?time=hh:mm previews.
   const urlTime = new URLSearchParams(location.search).get("time");
   const timeSetting = urlTime || opts.time || "local";
   const nowHours = () => {
+    if (!urlTime && opts.getHours) return opts.getHours();
     if (timeSetting !== "local") { const [h, m] = timeSetting.split(":").map(Number); return (h || 0) + (m || 0) / 60; }
     const d = new Date();
     return d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
@@ -310,12 +360,13 @@ export async function startScene(opts, viewer, stage) {
 
   function frame(now) {
     requestAnimationFrame(frame);
+    if (!enabled) return;
     const cam = viewer.camera;
     cam.updateMatrixWorld();
     const W = window.innerWidth, H = window.innerHeight;
     const r = rect;
     const hNow = nowHours();
-    const key = `${Math.floor(hNow * 180)}|${W}x${H}@${window.devicePixelRatio}|${r.left},${r.top},${r.width},${r.height}|${cam.fov}|${cam.matrixWorldInverse.elements.join(",")}`;
+    const key = `${Math.floor(hNow * 180)}|${lanternOn.toFixed(3)}|${lanternPos.map((v) => v.toFixed(1)).join(",")}|${W}x${H}@${window.devicePixelRatio}|${r.left},${r.top},${r.width},${r.height}|${cam.fov}|${cam.matrixWorldInverse.elements.join(",")}`;
     const moved = key !== lastKey;
     if (moved) { lastKey = key; lastChange = now; }
     // still: one sharp redraw once the camera has rested a moment
@@ -377,6 +428,7 @@ export async function startScene(opts, viewer, stage) {
       gl.bindVertexArray(vao);
       gl.uniform3fv(u.uFog, sky ? col.horizon : fog);
       gl.uniform3fv(u.uTint, sky ? col.tint.map((v) => v * dim) : [dim, dim, dim]);
+      gl.uniform4f(u.uLantern, lanternPos[0], lanternPos[1], lanternPos[2], lanternOn);
       gl.uniformMatrix4fv(u.uProj, false, proj);
       gl.uniformMatrix4fv(u.uView, false, view);
       for (const chk of list) gl.drawElements(gl.TRIANGLES, chk.count * 6, gl.UNSIGNED_INT, chk.first * 24);
@@ -403,6 +455,110 @@ export async function startScene(opts, viewer, stage) {
   }
   // if the graphics context is dropped (phones do this), the page falls back to its plain background
   canvas.addEventListener("webglcontextlost", () => canvas.remove());
+  ready = true;
   requestAnimationFrame(frame);
-  return canvas;
+  const polar = viewer.controls.maxPolarAngle;
+  return {
+    canvas,
+    // turn the whole world (and its effects on the character) off and on
+    setEnabled(on) {
+      enabled = !!on;
+      canvas.hidden = !enabled;
+      if (stats) stats.hidden = !enabled;
+      viewer.controls.maxPolarAngle = enabled ? polar : Math.PI;
+      if (!enabled) restoreCharacter();
+      lastKey = "";
+    },
+    redraw() { lastKey = ""; },
+  };
+}
+
+// Excalibur's lantern (exported with schem2web.py --held), in the right hand the way Minecraft
+// draws a held item: the arm in its "holding an item" pose, and the pack's own third-person
+// display transform (rotation / translation / scale from the item model). Built from
+// skinview3d's own three.js classes (taken from objects it already made).
+async function makeLantern(viewer, url) {
+  const data = await (await fetch(url)).json();
+  const img = await createImageBitmap(await (await fetch(new URL(data.texture, url))).blob());
+  const skin = viewer.playerObject.skin;
+  const sample = skin.head.innerLayer;
+  const Mesh = sample.constructor;
+  const BufferGeometry = Object.getPrototypeOf(sample.geometry.constructor);
+  const Attr = sample.geometry.getAttribute("position").constructor;
+  const map0 = sample.material.map;
+  const canvas = document.createElement("canvas");
+  canvas.width = img.width; canvas.height = img.height;
+  canvas.getContext("2d").drawImage(img, 0, 0);
+  const map = new map0.constructor(canvas);
+  map.magFilter = map0.magFilter; map.minFilter = map0.minFilter;
+  if ("colorSpace" in map0) map.colorSpace = map0.colorSpace;
+  map.needsUpdate = true;
+
+  // Minecraft's chain for an item in the right hand (model space, y down, block units):
+  //   at the hand: rotate X -90, rotate Y 180, translate (1/16, 2/16, -10/16)
+  //   display:     translate (t/16), rotate X/Y/Z, scale, then centre the model (-0.5)
+  // and into skinview3d's arm (y up, front +z, pixels): (x, y, z) -> (x, -y, -z) * 16
+  const hand = data.hand || { rotation: [0, 0, 0], translation: [0, 0, 0], scale: [1, 1, 1] };
+  const rad = Math.PI / 180;
+  const rot = (ax, deg) => {
+    const c = Math.cos(deg * rad), s = Math.sin(deg * rad);
+    return ax === "x" ? [1, 0, 0, 0, c, -s, 0, s, c] : ax === "y" ? [c, 0, s, 0, 1, 0, -s, 0, c] : [c, -s, 0, s, c, 0, 0, 0, 1];
+  };
+  const mm = (A, B) => [0, 1, 2].flatMap((r) => [0, 1, 2].map((k) => A[r * 3] * B[k] + A[r * 3 + 1] * B[3 + k] + A[r * 3 + 2] * B[6 + k]));
+  const mv = (A, v) => [0, 1, 2].map((r) => A[r * 3] * v[0] + A[r * 3 + 1] * v[1] + A[r * 3 + 2] * v[2]);
+  const atHand = mm(rot("x", -90), rot("y", 180));
+  const disp = mm(mm(rot("x", hand.rotation[0]), rot("y", hand.rotation[1])), rot("z", hand.rotation[2]));
+  const R = mm(atHand, disp);
+  const toArm = (p, isNormal) => {
+    let v;
+    if (isNormal) v = mv(R, p);
+    else {
+      const q = [(p[0] / 16 - 0.5) * hand.scale[0], (p[1] / 16 - 0.5) * hand.scale[1], (p[2] / 16 - 0.5) * hand.scale[2]];
+      const d = mv(disp, q);
+      const t = [hand.translation[0] / 16 + d[0], hand.translation[1] / 16 + d[1], hand.translation[2] / 16 + d[2]];
+      const h = mv(atHand, [1 / 16 + t[0], 0.125 + t[1], -0.625 + t[2]]);
+      v = h.map((x) => x * 16);
+    }
+    return [v[0], -v[1], -v[2]];
+  };
+  const pos = [], nrm = [];
+  for (let i = 0; i < data.position.length; i += 3) {
+    pos.push(...toArm(data.position.slice(i, i + 3), false));
+    nrm.push(...toArm(data.normal.slice(i, i + 3), true));
+  }
+  const geo = new BufferGeometry();
+  geo.setAttribute("position", new Attr(new Float32Array(pos), 3));
+  geo.setAttribute("normal", new Attr(new Float32Array(nrm), 3));
+  geo.setAttribute("uv", new Attr(new Float32Array(data.uv.map((v, i) => (i % 2 ? 1 - v : v))), 2));
+  const mat = sample.material.clone();
+  mat.map = map; mat.transparent = false; mat.alphaTest = 0.5; mat.side = 2;
+  mat.emissive?.setRGB?.(1, 0.8, 0.55); mat.emissiveMap = map; mat.emissiveIntensity = 0;
+  const mesh = new Mesh(geo, mat);
+  const arm = skin.rightArm;
+  arm.add(mesh);
+  // its light comes from the middle of the lantern
+  const glow = new viewer.cameraLight.constructor(0xffc985, 0, 160, 1);
+  const centre = toArm([8, 5, 8], false);
+  glow.position.set(...centre);
+  arm.add(glow);
+  mesh.visible = false;
+  return {
+    // w: 0 (day) .. 1 (night). Returns the lantern's position in the viewer's world.
+    update(w) {
+      mesh.visible = w > 0.5;
+      // slim arms: Minecraft moves the hand half a pixel in
+      const nudge = skin.slim ? 0.5 : 0;
+      mesh.position.x = nudge;
+      glow.position.x = centre[0] + nudge;
+      if (w > 0) {
+        // Minecraft's "holding an item" arm: half the swing, raised 18 degrees forward
+        arm.rotation.x = arm.rotation.x * (1 - w) + (arm.rotation.x * 0.5 - Math.PI / 10) * w;
+      }
+      glow.intensity = 7 * w;
+      mat.emissiveIntensity = 0.55 * w;
+      arm.updateMatrixWorld(true);
+      const m = glow.matrixWorld.elements;
+      return [m[12], m[13], m[14]];
+    },
+  };
 }

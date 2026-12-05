@@ -1743,9 +1743,7 @@ function setupViewer() {
     new ResizeObserver(fit).observe(stage);
     fit();
     // The world behind the character (config "scene"), loaded once the page is up.
-    if (config.scene?.file) {
-      setTimeout(() => startScene(config.scene, viewer, stage).catch((err) => console.warn("Background scene unavailable", err)), 300);
-    }
+    if (config.scene?.file && env.world) setTimeout(startWorld, 300);
   } catch (err) {
     console.warn("3D viewer failed", err);
     viewer = null;
@@ -1972,6 +1970,90 @@ function tidyRebuilt({ model, sel, followPosition }) {
   return { model, sel: out, linked: linked ? { [skinSet]: linked } : {}, followPosition: follow };
 }
 
+// ---------- environment: the 3D world behind the character, and its time of day ----------
+// Time is in Minecraft ticks (0 = sunrise 06:00, 6000 = noon, 12000 = sunset, 18000 = midnight).
+// ticks null = follow the visitor's own clock. Unlocked, time runs at Minecraft's speed.
+const ENV_KEY = "excalibur-skin-creator:env";
+const env = (() => {
+  const def = { world: true, locked: true, ticks: null, since: 0 };
+  try { return { ...def, ...JSON.parse(localStorage.getItem(ENV_KEY) || "{}") }; } catch { return def; }
+})();
+const saveEnv = () => { try { localStorage.setItem(ENV_KEY, JSON.stringify(env)); } catch { /* storage blocked */ } };
+const hoursToTicks = (h) => Math.round((((h - 6) % 24) + 24) % 24 * 1000);
+function currentTicks() {
+  if (env.ticks == null) {
+    const d = new Date();
+    return hoursToTicks(d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600);
+  }
+  const t = env.locked ? env.ticks : env.ticks + (Date.now() - env.since) / 50;   // 20 ticks a second
+  return ((t % 24000) + 24000) % 24000;
+}
+const envHours = () => (currentTicks() / 1000 + 6) % 24;
+const TIME_NAMES = [[0, "Sunrise"], [1000, "Day"], [6000, "Noon"], [12000, "Sunset"], [13000, "Night"], [18000, "Midnight"], [23000, "Sunrise"]];
+function timeLabel(t) {
+  const h = (t / 1000 + 6) % 24;
+  const clock = `${String(Math.floor(h)).padStart(2, "0")}:${String(Math.floor((h % 1) * 60)).padStart(2, "0")}`;
+  const name = [...TIME_NAMES].reverse().find(([from]) => t >= from)?.[1] || "Sunrise";
+  return `${clock} · ${name}`;
+}
+
+let world = null, worldStarting = null;
+function startWorld() {
+  if (world || worldStarting || !viewer) return worldStarting;
+  worldStarting = startScene({ ...config.scene, getHours: envHours }, viewer, $("#stage"))
+    .then((ctl) => { world = ctl; if (world && !env.world) world.setEnabled(false); return ctl; })
+    .catch((err) => { console.warn("Background scene unavailable", err); return null; })
+    .finally(() => { worldStarting = null; });
+  return worldStarting;
+}
+
+function setupEnvironment() {
+  const btn = $("#btn-env"), panel = $("#env-panel");
+  if (!btn || !panel) return;
+  if (!config.scene?.file) { btn.hidden = true; return; }
+  const worldBox = $("#env-world"), lock = $("#env-lock"), range = $("#env-ticks"), num = $("#env-ticks-num");
+  const readout = $("#env-time"), clockBtn = $("#env-clock"), timeBox = $("#env-time-box");
+  const show = () => {
+    const t = Math.round(currentTicks());
+    worldBox.checked = env.world;
+    lock.checked = env.locked;
+    if (document.activeElement !== range) range.value = t;
+    if (document.activeElement !== num) num.value = t;
+    readout.textContent = timeLabel(t) + (env.ticks == null ? " (your clock)" : "");
+    clockBtn.disabled = env.ticks == null;
+    timeBox.classList.toggle("off", !env.world);
+    for (const el of timeBox.querySelectorAll("input, button")) el.disabled = !env.world || (el === clockBtn && env.ticks == null);
+  };
+  let tick = 0;
+  const open = (on) => {
+    panel.hidden = !on;
+    btn.setAttribute("aria-expanded", String(on));
+    clearInterval(tick);
+    if (on) { show(); tick = setInterval(show, 500); }
+  };
+  btn.addEventListener("click", (e) => { e.stopPropagation(); open(panel.hidden); });
+  document.addEventListener("click", (e) => { if (!panel.hidden && !panel.contains(e.target) && e.target !== btn) open(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) { open(false); btn.focus(); } });
+
+  worldBox.addEventListener("change", () => {
+    env.world = worldBox.checked; saveEnv();
+    if (env.world) { if (world) world.setEnabled(true); else startWorld(); }
+    else world?.setEnabled(false);
+    show();
+  });
+  const setTicks = (v) => {
+    const t = Math.max(0, Math.min(23999, Math.round(Number(v) || 0)));
+    env.ticks = t; env.since = Date.now(); saveEnv();
+    world?.redraw(); show();
+  };
+  range.addEventListener("input", () => setTicks(range.value));
+  num.addEventListener("change", () => setTicks(num.value));
+  lock.addEventListener("change", () => {
+    env.ticks = Math.round(currentTicks()); env.since = Date.now(); env.locked = lock.checked; saveEnv(); show();
+  });
+  clockBtn.addEventListener("click", () => { env.ticks = null; env.locked = true; saveEnv(); world?.redraw(); show(); });
+}
+
 // ← → cycle options, ↑ ↓ move between steps (unless typing in a field).
 function onKey(e) {
   if (e.altKey || e.ctrlKey || e.metaKey) return;
@@ -2105,6 +2187,7 @@ async function init() {
   $("#btn-download").addEventListener("click", download);
   initMusic(config.music, { versioned: (p) => p });
   $("#btn-random").addEventListener("click", randomise);
+  setupEnvironment();
   $("#import-file")?.addEventListener("change", (e) => {
     const f = e.target.files?.[0];
     e.target.value = "";
