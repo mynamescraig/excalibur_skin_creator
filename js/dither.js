@@ -6,7 +6,22 @@
 // where nothing is. They're drawn at the frame's own pixel size and scroll with the content.
 // The same layout always gives the same pattern; it's only redone when the content changes.
 
-import { decodePNG, encodePNG } from "./png.js";
+import { decodePNG } from "./png.js";
+
+// Pixels -> an image URL, right away (not async), so the dithering lands in the same frame the
+// panel or menu first shows in, instead of popping in a moment later.
+let scratch = null;
+function imageURL(W, H, px) {
+  scratch ??= document.createElement("canvas");
+  scratch.width = W; scratch.height = H;
+  scratch.getContext("2d").putImageData(new ImageData(px, W, H), 0, 0);
+  return scratch.toDataURL("image/png");
+}
+// Run fn once before the next paint, however many times this is asked for in between.
+function beforePaint(fn) {
+  let queued = false;
+  return () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; fn(); }); } };
+}
 
 const MOTIFS = {
   border: "assets/program/frame/against_border_dithering.png",
@@ -197,49 +212,47 @@ export async function ditherFrames(selector = ".frame-scroll") {
 
   if (motifs.border) {
     for (const frame of document.querySelectorAll(".frame")) {
-      let timer = 0, lastKey = "", url = null;
-      const redo = async () => {
-        timer = 0;
+      let lastKey = "";
+      const made = new Map();   // size -> image: a menu that opens again at the same size reuses it
+      const redo = () => {
         if (frame.hidden || !frame.clientWidth) return;
         const key = `${frame.clientWidth}x${frame.clientHeight}`;
         if (key === lastKey) return;   // the edge pieces only move when the frame's size changes
-        const d = decorateEdges(frame, motifs.border);
-        if (!d) return;
+        let url = made.get(key);
+        if (!url) {
+          const d = decorateEdges(frame, motifs.border);
+          if (!d) return;
+          url = imageURL(d.W, d.H, d.out);
+          if (made.size > 8) made.clear();
+          made.set(key, url);
+        }
         lastKey = key;
-        const blob = await encodePNG(d.W, d.H, d.out).catch(() => null);
-        if (!blob) return;
-        if (url) URL.revokeObjectURL(url);
-        url = URL.createObjectURL(blob);
         frame.style.setProperty("--dither-edge", `url("${url}")`);
       };
-      const soon = () => { clearTimeout(timer); timer = setTimeout(redo, 200); };
-      new ResizeObserver(soon).observe(frame);
+      const soon = beforePaint(redo);
+      // a size change is seen after layout but before it's painted: draw for it straight away
+      new ResizeObserver(redo).observe(frame);
       new MutationObserver(soon).observe(frame, { attributes: true, attributeFilter: ["hidden"] });
       soon();
     }
   }
 
   for (const el of document.querySelectorAll(selector)) {
-    let timer = 0, lastKey = "", url = null;
-    const redo = async () => {
-      timer = 0;
+    let lastKey = "";
+    const redo = () => {
       const key = `${el.scrollWidth}x${el.scrollHeight}|${el.childElementCount}|${el.textContent.length}`;
       if (key === lastKey) return;
       lastKey = key;
       const d = decorate(el, motifs);
       if (!d) return;
-      const blob = await encodePNG(d.W, d.H, d.out).catch(() => null);
-      if (!blob) return;
-      if (url) URL.revokeObjectURL(url);
-      url = URL.createObjectURL(blob);
-      el.style.backgroundImage = `url("${url}")`;
+      el.style.backgroundImage = `url("${imageURL(d.W, d.H, d.out)}")`;
       el.style.backgroundSize = `${d.W * d.scale}px ${d.H * d.scale}px`;
       el.style.backgroundRepeat = "no-repeat";
       el.style.backgroundAttachment = "local";   // scrolls with the content
       el.style.imageRendering = "pixelated";
     };
-    const soon = () => { clearTimeout(timer); timer = setTimeout(redo, 150); };
-    new ResizeObserver(soon).observe(el);
+    const soon = beforePaint(redo);
+    new ResizeObserver(redo).observe(el);
     // content changes (not a name changing while you hover a swatch)
     new MutationObserver((records) => {
       if (records.some((r) => !r.target.closest?.(".palette-name") && !(r.target.parentElement?.closest?.(".palette-name")))) soon();
