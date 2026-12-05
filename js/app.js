@@ -1,6 +1,7 @@
 import * as C from "./compose.js";
 import { decodePNG, encodePNG } from "./png.js";
 import { initMusic } from "./music.js";
+import { CUSTOM_SET, MAX_CUSTOM, loadCustom, saveCustom, openMaker } from "./palettemaker.js";
 import { createCheckOutAnimation } from "./animate.js";
 import { initPixelFx } from "./pixelfx.js";
 
@@ -210,6 +211,7 @@ async function paletteColors(ref) {
 // Colours of a palette entry from the manifest ({ file, v }).
 async function colorsOf(pal) {
   if (!pal) return C.greyPalette(tones);
+  if (pal.colors) return pal.colors;          // a palette made in the palette maker
   const im = await loadImageData(versioned(pal.file, pal.v));
   if (!im) return C.greyPalette(tones);
   return C.readPalette(im.data, im.w, im.h, tones.length);
@@ -363,10 +365,21 @@ async function composeSelection(sel) {
           jobs.push(Promise.all([cat, raw.then((px) => shift(px, dyR)), paletteColors(item.pal), item.shade || 0, fixed, item]));
         }
       }
+      // Extra colour layers of this part (hair highlights, temples): drawn just over it,
+      // each in its own colour and shade, and mirrored along with it.
+      if (cat.layers && item.layers) {
+        for (const [name, layer] of Object.entries(item.layers)) {
+          const art = part.layers?.[name];
+          if (!layer?.on || !art) continue;
+          const lp = { classic: art.file, slim: art.file, v: art.v };
+          jobs.push(Promise.all([cat, prep(lp), paletteColors(layer.pal ?? item.pal), layer.shade || 0, null, item]));
+        }
+      }
     }
   }
   const byCat = new Map();   // catKey -> layers drawn at that category's place
   const under = new Map();   // catKey -> shadow layers drawn just beneath that category
+  const lifted = new Map();  // catKey -> layers moved up to just after that category
   for (const [cat, pixels, palette, shade, fixed, item] of await Promise.all(jobs)) {
     if (!pixels) continue;
     let main = pixels;
@@ -379,6 +392,15 @@ async function composeSelection(sel) {
       main = rest;
     }
     if (!byCat.has(cat.key)) byCat.set(cat.key, []);
+    // "Show over hair" (ears): drawn right after the named category (hair) instead of at
+    // its own place, and clearing the outer-layer pixels above it like onTop does.
+    const raised = !!(cat.overHair && item.overHair);
+    if (raised) {
+      if (!lifted.has(cat.overHair)) lifted.set(cat.overHair, []);
+      lifted.get(cat.overHair).push({ pixels: main, palette, shade, fixed, onTop: true,
+        regions: regions && followsSkin(cat, item) ? regions : null });
+      continue;
+    }
     byCat.get(cat.key).push({ pixels: main, palette, shade, fixed, onTop: !!(cat.onTopTick && item.onTop),
       regions: regions && followsSkin(cat, item) ? regions : null });
   }
@@ -399,7 +421,7 @@ async function composeSelection(sel) {
     // Shadows tucked under the same category stack with the earliest category on top,
     // so finer detail wins over broad shade: eyebrow shadows sit above hair shadows.
     const shadows = (under.get(cat.key) || []).sort((a, b) => b.order - a.order);
-    layers.push(...shadows, ...(byCat.get(cat.key) || []));
+    layers.push(...shadows, ...(byCat.get(cat.key) || []), ...(lifted.get(cat.key) || []));
   }
   // Shadower pixels in any part become the character's current skin tone, slot for slot.
   const key = shadowerSlots
@@ -500,6 +522,20 @@ async function randomise() {
   const clampLater = []; // curated shades still to fit to their part's range
   const limbLater = [];  // arm/leg accessories still to place (needs their art)
   const run = ++randomiseRun;
+  // Hair highlights/temples: each switched on by chance, in a random colour of the set.
+  // Regular mode picks their colour afterwards (it needs the palettes' brightness): the
+  // hair palette one step darker or one step lighter than the hair's own colour.
+  const layerLater = [];
+  const randomLayers = (cat, item, chance, pick) => {
+    const art = findPart(cat, item.part)?.layers;
+    if (!cat.layers || !art) return;
+    item.layers = {};
+    for (const name of Object.keys(cat.layers)) {
+      if (!art[name] || Math.random() >= chance) continue;
+      item.layers[name] = { on: true, pal: pick ? pick() : undefined, shade: wild ? randInt(-3, 3) : 0 };
+      if (!pick) layerLater.push([cat, item, name]);
+    }
+  };
   const allRefs = Object.entries(paletteCats).flatMap(([k, list]) => list.map((p) => ({ cat: k, id: p.id })));
 
   for (const cat of cats) {
@@ -522,6 +558,7 @@ async function randomise() {
       const pool = cat.parts.filter((p) => !skip.has(p.id));
       if (!pool.length) continue;
       const item = { part: rand(pool).id, pal, shade: 0, offset: 0 };
+      randomLayers(cat, item, 0.3, null);
       const shades = cat.shade && CURATED_SHADE[name];
       if (shades) { item.shade = weightedShade(shades); clampLater.push([cat, item]); }
       if (cat.limbPosition || cat.limbSides0) limbLater.push([cat, item, true]);
@@ -542,6 +579,7 @@ async function randomise() {
       if (cat.shade) item.shade = randInt(-3, 3);
       if (cat.position) item.offset = randInt(cat.position.min, cat.position.max);
       if (cat.mirror) item.mirrored = Math.random() < 0.5;
+      randomLayers(cat, item, 0.5, anyPick);
       if (cat.heterochromia && Math.random() < 0.4) {
         item.hetero = true; item.pal2 = anyPick();
         if (cat.shade) item.shade2 = randInt(-3, 3);
@@ -568,6 +606,25 @@ async function randomise() {
       if (item.limbMode === "copy") item.limbOffset2 = curated && Math.random() < 0.5 ? item.limbOffset : spot();
     }
   }));
+  if (layerLater.length) {
+    const byBrightness = new Map();   // palette set -> its palettes, darkest first
+    const ranked = async (set) => {
+      if (!byBrightness.has(set)) {
+        const list = await Promise.all((paletteCats[set] || []).map(async (p) => {
+          const [r, g, b] = averageColor(await colorsOf(p));
+          return { ref: { cat: set, id: p.id }, lum: 0.2126 * r + 0.7152 * g + 0.0722 * b };
+        }));
+        byBrightness.set(set, list.sort((a, b) => a.lum - b.lum).map((x) => x.ref));
+      }
+      return byBrightness.get(set);
+    };
+    for (const [cat, item, name] of layerLater) {
+      const list = await ranked(paletteSet(cat.key));
+      const at = list.findIndex((r) => sameRef(r, item.pal));
+      const near = [list[at - 1], list[at + 1]].filter(Boolean);
+      item.layers[name].pal = near.length ? rand(near) : item.pal;
+    }
+  }
   // Keep each randomised shade within what its part can take before collapsing to one tone.
   await Promise.all(clampLater.map(async ([cat, item]) => {
     const pixels = await partPixels(findPart(cat, item.part));
@@ -628,7 +685,13 @@ function restore() {
         pal2: i.pal2 === null ? null : i.pal2 && findPalette(i.pal2) ? i.pal2 : undefined,
         scleraOn: !!(cat.sclera && i.scleraOn),
         mirrored: !!(cat.mirror && i.mirrored),
+        layers: cat.layers && i.layers ? Object.fromEntries(Object.keys(cat.layers).filter((k) => i.layers[k]).map((k) => {
+          const l = i.layers[k];
+          return [k, { on: !!l.on, pal: l.pal && findPalette(l.pal) ? l.pal : undefined,
+            shade: Number.isInteger(l.shade) ? Math.max(-7, Math.min(7, l.shade)) : 0 }];
+        })) : undefined,
         onTop: !!(cat.onTopTick && i.onTop),
+        overHair: !!(cat.overHair && i.overHair),
         limbMode: cat.limbSides0 && ["swap", "copy"].includes(i.limbMode) ? i.limbMode : undefined,
         limbOffset: cat.limbPosition && Number.isInteger(i.limbOffset) ? Math.max(-11, Math.min(11, i.limbOffset)) : 0,
         limbOffset2: cat.limbPosition && Number.isInteger(i.limbOffset2) ? Math.max(-11, Math.min(11, i.limbOffset2)) : undefined,
@@ -882,7 +945,11 @@ async function swatchIcon(colors) {
 // The base palette (assets/palettes/base.png, the grey tone key) is offered in every
 // colour row: picking it leaves a part in its drawn greys.
 const BASE_SET = "_base";
-const withBase = (list) => (paletteCats[BASE_SET] ? [...list, ...paletteCats[BASE_SET]] : list);
+// Base and the player's own palettes (palette maker) are offered in every category.
+const withBase = (list) => [...list, ...(paletteCats[BASE_SET] || []), ...(paletteCats[CUSTOM_SET] || [])];
+function registerCustom() {
+  paletteCats[CUSTOM_SET] = loadCustom().map((p) => ({ id: p.id, name: p.name, cat: CUSTOM_SET, colors: p.colors, saved: p }));
+}
 
 // The left eye's palette: undefined = same as the right eye, null = unpainted.
 // Fixed-colour map with the eye whites (sclera key) set to a palette's average colour.
@@ -974,6 +1041,129 @@ function ownToneControl(cat, item, own, ownKey) {
   return wrap;
 }
 
+// ---------- palette maker ----------
+// "＋ New palette" (and "Edit" when the current colour is one of the player's own) under
+// the colour row. Saved palettes then appear in every category's colours.
+function customPaletteControls(item) {
+  const saved = paletteCats[CUSTOM_SET] || [];
+  const wrap = el("div", { class: "custom-palettes" });
+  const full = saved.length >= MAX_CUSTOM;
+  wrap.append(el("button", {
+    type: "button", class: "maker-open", disabled: full,
+    title: full ? `You have ${MAX_CUSTOM} saved palettes; delete one to make another` : "Make your own palette from one colour",
+    on: { click: () => openPaletteMaker(null) },
+  }, full ? `Palettes full (${MAX_CUSTOM}/${MAX_CUSTOM})` : "＋ New palette"));
+  const mine = item.pal?.cat === CUSTOM_SET && saved.find((p) => p.id === item.pal.id);
+  if (mine) {
+    wrap.append(el("button", { type: "button", class: "maker-open", on: { click: () => openPaletteMaker(mine.saved) } },
+      `Edit ${mine.name}`));
+  }
+  return wrap;
+}
+
+function openPaletteMaker(existing) {
+  openMaker({
+    existing, count: (paletteCats[CUSTOM_SET] || []).length, swatch: swatchIcon,
+    // colours the creator watches for in the art (eye-white key, shadower blues)
+    isProtected: (packed) => !!(fixedColors?.has(packed) || shadowerSlots?.has(packed)),
+    onSave: (p) => {
+      const list = loadCustom();
+      const at = list.findIndex((x) => x.id === p.id);
+      if (at >= 0) list[at] = p; else list.push(p);
+      if (!saveCustom(list)) { console.warn("Couldn't save the palette (browser storage unavailable)"); }
+      registerCustom();
+      swatchCache.clear();
+      if (at < 0) pickPalette({ cat: CUSTOM_SET, id: p.id });   // new: use it straight away
+      else changed();
+    },
+    onDelete: (p) => {
+      saveCustom(loadCustom().filter((x) => x.id !== p.id));
+      registerCustom();
+      forgetPalette({ cat: CUSTOM_SET, id: p.id });
+      changed();
+    },
+  });
+}
+
+// After a palette is deleted, anything using it falls back: a part's main colour to its
+// category default, a linked set (skin) to its first palette, secondary colours to "same
+// as the main colour".
+function forgetPalette(ref) {
+  const gone = (r) => r && r.cat === ref.cat && r.id === ref.id;
+  for (const [set, r] of Object.entries(state.linked)) if (gone(r)) delete state.linked[set];
+  for (const [key, items] of Object.entries(state.sel)) {
+    for (const i of items) {
+      if (gone(i.pal)) i.pal = isLinked(key) && !i.ownTone ? (state.linked[paletteSet(key)] ?? defaultPalette(key)) : defaultPalette(key);
+      for (const k of ["pal2", "palL", "scleraPal", "scleraPal2"]) if (gone(i[k])) i[k] = undefined;
+      for (const l of Object.values(i.layers || {})) if (gone(l.pal)) l.pal = undefined;
+    }
+  }
+}
+
+// Extra colour layers for the chosen part (hair highlights and temples): a tick for each
+// the part has, then its own colour and shade once ticked.
+function partLayersControl(cat, item, own, ownKey) {
+  const wrap = el("div", { class: "part-layers" });
+  const part = findPart(cat, item.part);
+  if (!part?.layers) return wrap;
+  for (const [name, cfg] of Object.entries(cat.layers)) {
+    const art = part.layers[name];
+    if (!art) continue;
+    item.layers ??= {};
+    const layer = (item.layers[name] ??= { on: false, shade: 0 });
+    const id = `layer-tick-${name}`;
+    const box = el("input", {
+      type: "checkbox", id, checked: !!layer.on,
+      on: {
+        change: async () => {
+          layer.on = box.checked;
+          if (layer.on && !layer.pal) layer.pal = await startingLayerPalette(cfg.start, own, ownKey, item.pal);
+          changed();
+        },
+      },
+    });
+    const sec = el("div", { class: "hetero part-layer" },
+      el("label", { class: "hetero-label", for: id }, box, el("span", {}, cfg.label || pretty(name))));
+    wrap.append(sec);
+    if (!layer.on) continue;
+    const current = paletteLabel(layer.pal ?? item.pal);
+    const nameEl = el("span", { class: "palette-name", "data-current": current }, current);
+    const onPick = (ref) => { layer.pal = ref; changed(); };
+    sec.append(el("div", { class: "palettes-head hetero-head" }, el("h3", {}, `${cfg.label || pretty(name)} colour`), nameEl));
+    const row = el("div", { class: "gem-row" });
+    for (const p of own) row.append(gem({ cat: p.cat ?? ownKey, id: p.id }, p.name, layer.pal ?? item.pal, nameEl, onPick));
+    sec.append(row, moreColours(ownKey, layer.pal ?? item.pal, nameEl, onPick, `moreLayer_${name}`));
+    const ctl = adjustControl({
+      title: `${cfg.label || pretty(name)} shade`, ends: ["Darker", "Lighter"], text: shadeText,
+      keys: ["shade", "shade"], cat: {}, item: layer, min: -MAX_SHADE, max: MAX_SHADE,
+      splitKey: `layer_${name}`, forceSplit: false,
+    });
+    sec.append(ctl);
+    partPixels({ classic: art.file, slim: art.file, v: art.v }).then((px) => {
+      if (!px || !ctl.isConnected) return;
+      const range = C.shadeRange(C.usedSlots(px, lut, fixedColors), tones.length);
+      ctl.setRange(range.min, range.max);
+    });
+  }
+  return wrap;
+}
+
+// Colour a newly ticked layer starts on, so it stands out from the hair: "lightest"
+// (highlights) or "greyest", the least saturated (temples going grey).
+async function startingLayerPalette(rule, own, ownKey, fallback) {
+  own = own.filter((p) => p.cat !== BASE_SET);   // the plain grey Base isn't a hair colour
+  if (!own.length) return fallback;
+  const scored = await Promise.all(own.map(async (p) => {
+    const [r, g, b] = averageColor(await colorsOf(p));
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const sat = Math.max(r, g, b) - Math.min(r, g, b);
+    return { p, score: rule === "greyest" ? -sat * 4 + lum / 8 : lum };
+  }));
+  scored.sort((a, b) => b.score - a.score);
+  const pick = scored.find((x) => !sameRef({ cat: x.p.cat ?? ownKey, id: x.p.id }, fallback)) || scored[0];
+  return { cat: pick.p.cat ?? ownKey, id: pick.p.id };
+}
+
 // Mirror: flips the part left <-> right around the character.
 function mirrorControl(item) {
   const box = el("input", {
@@ -1041,6 +1231,17 @@ function limbPositionControl(cat, item) {
     }));
   });
   return wrap;
+}
+
+// "Show over hair" (ears): ears poke out through hair and facial hair instead of
+// being hidden under them. Hats still cover them.
+function overHairControl(item) {
+  const box = el("input", {
+    type: "checkbox", id: "over-hair-tick", checked: !!item.overHair,
+    on: { change: () => { item.overHair = box.checked; changed(); } },
+  });
+  return el("div", { class: "hetero" },
+    el("label", { class: "hetero-label", for: "over-hair-tick" }, box, el("span", {}, "Show over hair")));
 }
 
 // "Show on top": this accessory renders above everything, including outer-layer parts
@@ -1327,13 +1528,16 @@ function renderPalettes() {
   if (own.length) for (const p of own) row.append(gem({ cat: p.cat ?? ownKey, id: p.id }, p.name, item.pal, nameEl));
   else if (!cat.follows) row.append(el("p", { class: "hint" }, `No palettes in ${config.paths?.palettes ?? "palettes"}/${ownKey}/ yet.`));
   box.append(row);
+  box.append(customPaletteControls(item));
   if ((cat.heterochromia && item.hetero) || (cat.limbSides && item.ownTone && item.sideTones)) {
     box.append(moreColours(ownKey, item.pal, nameEl, pickPalette, "morePalettes"));
   }
   if (isLinked(cat.key)) box.append(ownToneControl(cat, item, own, ownKey));
   if (cat.sidePart) box.append(sidePartControl(cat, item));
   if (cat.mirror) box.append(mirrorControl(item));
+  if (cat.layers) box.append(partLayersControl(cat, item, own, ownKey));
   if (cat.onTopTick) box.append(onTopControl(item));
+  if (cat.overHair) box.append(overHairControl(item));
   if (cat.limbSides0) box.append(limbSideControl(cat, item));
   if (cat.limbPosition) box.append(limbPositionControl(cat, item));
   if (cat.heterochromia) box.append(heteroControl(cat, item, own, ownKey));
@@ -1361,7 +1565,7 @@ function moreColours(ownKey, activeRef, nameEl, onPick, flagKey) {
   const open = !!state[flagKey];
   const rank = (k) => { const i = cats.findIndex((c) => c.key === k); return i < 0 ? Infinity : i; };
   const otherKeys = Object.keys(paletteCats)
-    .filter((k) => k !== ownKey && k !== BASE_SET && paletteCats[k].length)
+    .filter((k) => k !== ownKey && k !== BASE_SET && k !== CUSTOM_SET && paletteCats[k].length)
     .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   wrap.append(el("button", {
     type: "button", class: "more-toggle", "aria-expanded": String(open),
@@ -1582,7 +1786,9 @@ function buildCategories() {
       heterochromia: !!cfg.heterochromia,
       sclera: !!cfg.sclera,
       mirror: !!cfg.mirror,
+      layers: cfg.layers || null,
       onTopTick: !!cfg.onTopTick,
+      overHair: cfg.overHairTick ? cfg.overHairTick.after || "body/hair" : null,
       limbSides0: !!cfg.limbOptions,
       limbPosition: !!cfg.limbOptions,
       sideSplit: !!cfg.sideSplit,
@@ -1601,6 +1807,7 @@ function buildCategories() {
   if (config.basePalette) {
     paletteCats[BASE_SET] = [{ id: "base", name: config.basePalette.name || "Base", file: config.basePalette.file, cat: BASE_SET }];
   }
+  registerCustom();
 }
 
 // Menu order: config "menu" lists sections (e.g. Head, Body, Clothing) and the

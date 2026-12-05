@@ -26,7 +26,7 @@
     {"key": "body/head", "label": "Head", "palettes": "skin", "required": true},
     {"key": "body/arms", "label": "Arms", "palettes": "skin", "required": true, "limbSides": "arms"},
     {"key": "body/legs", "label": "Legs", "palettes": "skin", "required": true, "limbSides": "legs"},
-    {"key": "body/ears", "label": "Ears", "palettes": "skin"},
+    {"key": "body/ears", "label": "Ears", "palettes": "skin", "overHairTick": {"after": "body/hair"}},
     {"key": "body/markings", "label": "Markings", "multi": true},
     {"key": "body/eyes", "label": "Eyes", "heterochromia": true, "sclera": true, "shade": true, "position": {"min": -1, "max": 2}},
     {"key": "body/eyebrows", "label": "Eyebrows", "palettes": "body/hair", "shade": true, "shadowUnder": "body/eyes", "position": {"min": -2, "max": 2}, "sideSplit": true, "sidePart": true, "followsPosition": "body/eyes"},
@@ -37,7 +37,7 @@
     {"key": "style/tops", "label": "Tops", "palettes": "clothing"},
     {"key": "style/gloves", "label": "Gloves", "palettes": "clothing"},
     {"key": "style/outerwear", "label": "Outerwear", "palettes": "clothing"},
-    {"key": "body/hair", "label": "Hair", "mirror": true, "shadowUnder": "body/eyes"},
+    {"key": "body/hair", "label": "Hair", "mirror": true, "shadowUnder": "body/eyes", "layers": {"highlights": {"label": "Highlights", "start": "lightest"}, "temples": {"label": "Temples", "start": "greyest"}}},
     {"key": "style/headwear", "label": "Headwear", "palettes": "clothing"},
     {"key": "style/accessories", "label": "Accessories", "onTopTick": true, "limbOptions": true, "multi": true, "shade": true}
   ]
